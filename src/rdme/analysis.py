@@ -150,6 +150,30 @@ def rate_and_epr(traj: dict, dt: float, t_abs: float, *, cycles: bool = False,
                 dead_frac=r_mean * t_abs * 1e-3, n_cycles=n, state=state, amp_ratio=ratio)
 
 
+def cycle_summary(r: torch.Tensor,      # (B, T, P) Hz; column 0 sets the cycles
+                  s: torch.Tensor,      # (B, T, P) nats / neuron / s
+                  dt: float,
+                  amp_tol: float = 0.05,
+                  ) -> dict[str, torch.Tensor]:
+    """ Per system of a batch, over whole cycles of r[..., 0] (cycle_window; the whole window
+    when it has none): "r_mean", "r_min", "r_max", "sigma" (B, P), and "n_cycles", "period"
+    (ms, nan without cycles) (B,). The columns are whatever the caller stacks -- populations
+    and their aggregate, say -- all averaged over the one window, so they stay comparable. """
+    out = {k: torch.full(r.shape[:1] + r.shape[2:], float("nan"), dtype=torch.float64)
+           for k in ("r_mean", "r_min", "r_max", "sigma")}
+    out["n_cycles"] = torch.zeros(r.shape[0], dtype=torch.long)
+    out["period"] = torch.full((r.shape[0],), float("nan"), dtype=torch.float64)
+    for b in range(r.shape[0]):
+        a, e, n = cycle_window(r[b, :, 0], rel_tol=amp_tol)
+        w = r[b, a:e].double()
+        out["r_mean"][b], out["r_min"][b], out["r_max"][b] = w.mean(0), w.amin(0), w.amax(0)
+        out["sigma"][b] = s[b, a:e].double().mean(0)
+        out["n_cycles"][b] = n
+        if n:
+            out["period"][b] = (e - a) * dt / n
+    return out
+
+
 def isi_cv(fprobs: torch.Tensor, dt: float) -> float:
     """ CV of the interspike interval of a renewal neuron with the age-resolved hazard fprobs
     (Q,): the stationary ISI density is hazard x survival, Phi(n) prod_{k<n}(1 - Phi(k)), at

@@ -119,3 +119,16 @@ def test_noisy_cycles_counts_the_cycles_not_the_noise():
     assert an.cycle_window(r)[2] > 1000                # 120 periods in the window
     _, per, n = an.noisy_cycles(r, DT, PERIOD)
     assert n == 118 and per == pytest.approx(PERIOD, rel=1e-2)
+
+
+def test_cycle_summary_on_a_cycle_and_a_constant():
+    """ A 25 ms sine (whole cycles, period 25) next to a constant (no cycles, whole window). """
+    t = torch.arange(int(T / DT), dtype=torch.float64) * DT
+    sine = 20.0 + 10.0 * torch.sin(2 * math.pi * t / PERIOD)
+    r = torch.stack([sine, torch.full_like(sine, 7.0)])[..., None]       # (2, T, 1)
+    out = an.cycle_summary(r, 2 * r, DT)
+    assert out["n_cycles"].tolist()[1] == 0 and out["n_cycles"][0] > 100
+    assert out["period"][0] == pytest.approx(PERIOD, rel=1e-3) and math.isnan(out["period"][1])
+    assert out["r_mean"][:, 0].tolist() == pytest.approx([20.0, 7.0], abs=1e-2)
+    assert out["sigma"][:, 0].tolist() == pytest.approx([40.0, 14.0], abs=2e-2)
+    assert out["r_max"][0, 0] == pytest.approx(30.0, abs=1e-2)

@@ -746,6 +746,27 @@ def RDMIsingModelBatch(J, E, beta, theta, tau_int, tau_ref, K_ref,
         ic=ic, age_max=age_max, grid_shape=grid_shape, grid_axes=axes, device=device, dtype=dtype)
 
 
+def RDMIsingModelPoints(J, E, beta, theta, tau_int, tau_ref, K_ref,
+                        *, dt: float, hazard: str, nu0: float = 1.0,
+                        t_abs: float | torch.Tensor = 1.0,
+                        Q: int | None = None, tol: float = 1e-2,
+                        ic: str = "silent", age_max: float = 25.0,
+                        device: str = 'cpu', dtype: torch.dtype = torch.float64) -> RDMNetwork:
+    """ One parameter point per batch element -- the **elementwise** counterpart of
+    RDMIsingModelBatch, as RDMWilsonCowanPoints is of RDMWilsonCowanBatch: B is the length of
+    the longest parameter, the rest are scalars or of that length, and outputs keep the flat
+    (B,) batch axis. For a map whose cells are tiled or reordered by the caller. """
+    flat = _point_columns("RDMIsingModelPoints",
+                          {"J": J, "E": E, "beta": beta, "theta": theta, "tau_int": tau_int,
+                           "tau_ref": tau_ref, "K_ref": K_ref, "t_abs": t_abs}, device, dtype)
+    col = lambda k: flat[k].unsqueeze(-1)                         # (B, 1)
+    return RDMNetwork(
+        M=1, w=flat["J"].reshape(-1, 1, 1), N=[1000], E=col("E"), beta=col("beta"),
+        theta=col("theta"), tau_int=col("tau_int"), tau_ref=col("tau_ref"),
+        K_ref=col("K_ref"), dt=dt, nu0=nu0, hazard=hazard, t_abs=col("t_abs"), Q=Q, tol=tol,
+        ic=ic, age_max=age_max, device=device, dtype=dtype)
+
+
 def RDMWilsonCowan(E_ratio: float, w_EE: float, w_EI: float, w_IE: float, w_II: float,
                    E_exc: float, E_inh: float, beta_E: float, beta_I: float,
                    theta_E: float, theta_I: float, tau_int_E: float, tau_int_I: float,
@@ -833,15 +854,20 @@ def RDMWilsonCowanPoints(E_ratio, w_EE, w_EI, w_IE, w_II, E_exc, E_inh, beta_E, 
     vals = dict(zip(_WC_NAMES, [w_EE, w_EI, w_IE, w_II, E_exc, E_inh, beta_E, beta_I,
                                 theta_E, theta_I, tau_int_E, tau_int_I, tau_ref_E, tau_ref_I,
                                 K_ref_E, K_ref_I])) | {"t_abs": t_abs}
+    flat = _point_columns("RDMWilsonCowanPoints", vals, device, dtype)
+    return _wilson_cowan_from_flat(flat, E_ratio, dt, nu0, hazard, Q, tol, ic, age_max,
+                                   grid_shape, grid_axes, device)
+
+
+def _point_columns(who: str, vals: dict, device, dtype) -> dict[str, torch.Tensor]:
+    """ The *Points factories' columns: every value a (B,) tensor, scalars and length-1
+    tensors broadcast against the longest; any other length is an error. """
     cols = {k: torch.as_tensor(v, dtype=dtype, device=device).reshape(-1)
             for k, v in vals.items()}
     lengths = {k: v.numel() for k, v in cols.items()}
     B = max(lengths.values())
     bad = {k: n for k, n in lengths.items() if n not in (1, B)}
     if bad:
-        raise ValueError(f"RDMWilsonCowanPoints: every parameter must have length 1 or B={B}, "
-                         f"got {bad}. Pass one value per batch element, or a scalar to hold it "
-                         f"fixed.")
-    flat = {k: (v.expand(B) if v.numel() == 1 else v) for k, v in cols.items()}
-    return _wilson_cowan_from_flat(flat, E_ratio, dt, nu0, hazard, Q, tol, ic, age_max,
-                                   grid_shape, grid_axes, device)
+        raise ValueError(f"{who}: every parameter must have length 1 or B={B}, got {bad}. "
+                         f"Pass one value per batch element, or a scalar to hold it fixed.")
+    return {k: (v.expand(B) if v.numel() == 1 else v) for k, v in cols.items()}
