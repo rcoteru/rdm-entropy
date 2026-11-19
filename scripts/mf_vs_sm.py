@@ -1,7 +1,7 @@
-""" Mean field vs spin network for one two-population (E-I) system: the conventions table per
-population, then rate and entropy production folded over the cycle, the last stretch of both,
-sigma against r and the age distributions (plots.mf_vs_sm), and the attractor in the
-(r_E, r_I) plane against the mean field's fixed points. The E-I counterpart of e1_mf_vs_sm.py. """
+""" Mean field vs spin network for one system at a time, E1 (single excitatory population) or E-I
+(two populations): the conventions table per population, the fixed points, then rate and
+entropy production folded over the cycle, the last stretch of both, sigma against r and the
+age distributions (plots.mf_vs_sm); for E-I also the attractor in the (r_E, r_I) plane. """
 
 import math
 import time
@@ -14,26 +14,62 @@ from scipy.sparse.linalg import ArpackNoConvergence
 import rdme.analysis as an
 import rdme.helpers as hlp
 import rdme.plots as rp
-from rdme.mean_field import RDMWilsonCowan
-from rdme.spin_model import SpinWilsonCowan
+from rdme.mean_field import RDMIsingModel, RDMWilsonCowan
+from rdme.spin_model import SpinIsingModel, SpinWilsonCowan
 
 # ── Parameters ────────────────────────────────────────────────────────────────
 
-# Schwalger, Deger & Gerstner 2017, Fig. 5 neuron, identical for E and I: LIF with exponential
-# escape noise, Delta_u = 2.5 mV (beta = 0.4 /mV), u_th = 15 mV, tau_m = 20 ms, t_ref = 4 ms,
-# c = 10 Hz; no relative refractoriness (K_ref = 0, so tau_ref is unused)
-NEURON = dict(beta_E=0.4, beta_I=0.4, theta_E=15.0, theta_I=15.0,
-              tau_int_E=20.0, tau_int_I=20.0, tau_ref_E=1.0, tau_ref_I=1.0,
-              K_ref_E=0.0, K_ref_I=0.0, nu0=0.01, t_abs=4.0)
+# Schwalger, Deger & Gerstner 2017, Fig. 3 neuron (E1): LIF with exponential escape noise,
+# c = 10 Hz, Delta_u = 2 mV, u_th = 15 mV, tau_m = 20 ms, t_ref = 4 ms; no relative
+# refractoriness (K_ref = 0, so tau_ref is unused)
+E1_NEURON = dict(beta=0.5, theta=15.0, tau_int=20.0, tau_ref=1.0, K_ref=0.0, nu0=0.01, t_abs=4.0)
+# Fig. 5 neuron (E-I), identical for E and I: as above but Delta_u = 2.5 mV (beta = 0.4 /mV)
+EI_NEURON = dict(beta_E=0.4, beta_I=0.4, theta_E=15.0, theta_I=15.0,
+                 tau_int_E=20.0, tau_int_I=20.0, tau_ref_E=1.0, tau_ref_I=1.0,
+                 K_ref_E=0.0, K_ref_I=0.0, nu0=0.01, t_abs=4.0)
 
-# model points. Weights in mV ms, physical (not divided by dt), on the rate in 1/ms.
+# model points: J and the weights physical (mV ms, not divided by dt), on the rate in 1/ms;
+# nu0 in 1/ms (Poisson reference rate), t_abs / tau_int / tau_ref in ms
+E1_POINTS = {
+    "default": dict(J=15.0, E=0.0, beta=6.0, theta=0.5,
+                    tau_int=15.0, tau_ref=20.0, K_ref=15.0,
+                    nu0=1.0, t_abs=1.0),
+    # Schwalger 2017 Fig. 3: uncoupled; paper reports 6.6 Hz / CV 0.66 at E = 15 mV and
+    # 37 Hz / CV 0.2 at E = 30 mV
+    "fig3-E15": dict(E1_NEURON, J=0.0, E=15.0),
+    "fig3-E30": dict(E1_NEURON, J=0.0, E=30.0),
+    # Single excitatory population on the Fig. 3 neuron; only J and E change. J is set from
+    # the mean field's Hopf point J_H (leading complex pair on the unit circle, poisson_exact,
+    # dt = 0.1); no fold below the half-ceiling r t_abs = 0.5 at either drive. No resolved
+    # cycle preset: at 1.25, 1.5 and 1.75 J_H the mean field's sigma moves by 9-21 % from
+    # dt = 0.1 to 0.05.
+    # E = 15 mV: J_H = 276.64
+    "E1-15-async":  dict(E1_NEURON, J=138.32, E=15.0),   # 0.5 J_H
+    "E1-15-onset":  dict(E1_NEURON, J=304.31, E=15.0),   # 1.1 J_H
+    "E1-15-strong": dict(E1_NEURON, J=553.29, E=15.0),   # 2 J_H; burst unresolved at dt = 0.1
+    # E = 30 mV: J_H = 139.34
+    "E1-30-async":  dict(E1_NEURON, J=69.67, E=30.0),    # 0.5 J_H
+    "E1-30-onset":  dict(E1_NEURON, J=153.27, E=30.0),   # 1.1 J_H
+    "E1-30-strong": dict(E1_NEURON, J=278.68, E=30.0),   # 2 J_H; burst unresolved at dt = 0.1
+    # E-I "EI-fig5" collapsed onto one population: its neuron (Delta_u = 2.5 mV) with
+    # J = w(E→E) + w(I→E) = 960 - 1200, which is what both populations receive there since
+    # the neurons are identical and the rows equal
+    "I1-fig5-collapsed": dict(E1_NEURON, beta=0.4, J=-240.0, E=24.0),
+}
+
 # NAMING: w_XY is X onto Y -- RDMWilsonCowan / SpinWilsonCowan store [[w_EE, w_IE],
 # [w_EI, w_II]] with rows = targets -- so every weight below carries its arrow.
-POINTS = {
+EI_POINTS = {
+    "default": dict(w_EE=960.0, 
+                    w_EI=960.0, 
+                    w_IE=-1200.0, 
+                    w_II=-1200.0,
+                    E_exc=24.0, 
+                    E_inh=24.0),
     # Schwalger 2017 Fig. 5 as published. Identical neurons and equal rows: both populations
     # get the same input, so the mean field collapses onto one population with
-    # J = 960 - 1200 = -240 (ising_mf_vs_sm.py, "I1-fig5-collapsed")
-    "EI-fig5": dict(NEURON,
+    # J = 960 - 1200 = -240 (E1 "I1-fig5-collapsed")
+    "EI-fig5": dict(EI_NEURON,
                     w_EE=960.0,     # E→E
                     w_EI=960.0,     # E→I
                     w_IE=-1200.0,   # I→E
@@ -47,19 +83,19 @@ POINTS = {
     # mean-field attractor map, 2026-11-19). The onset regime is narrow -- r_E max passes the
     # 1/t_abs = 250 Hz ceiling near 0.94 J_H -- so the presets are placed by behaviour, not
     # by fixed fractions of J_H. r_max is dt-resolved down to ~0.97 J_H (dt = 0.2/0.1/0.05).
-    "EI-onset": dict(NEURON,
+    "EI-onset": dict(EI_NEURON,
                      w_EE=960.0,     # E→E
                      w_EI=875.0,     # E→I; 0.988 J_H: small cycle, r_E max ~62 Hz
                      w_IE=-1200.0,   # I→E
                      w_II=-1200.0,   # I→I
                      E_exc=24.0, E_inh=24.0),
-    "EI-cycle": dict(NEURON,
+    "EI-cycle": dict(EI_NEURON,
                      w_EE=960.0,     # E→E
                      w_EI=865.0,     # E→I; 0.976 J_H: cycle, r_E max ~100 Hz, still resolved
                      w_IE=-1200.0,   # I→E
                      w_II=-1200.0,   # I→I
                      E_exc=24.0, E_inh=24.0),
-    "EI-burst": dict(NEURON,
+    "EI-burst": dict(EI_NEURON,
                      w_EE=960.0,     # E→E
                      w_EI=800.0,     # E→I; 0.903 J_H: bursts past the ceiling, r_max NOT
                                      # resolved in dt (428/678/1022 Hz at dt 0.2/0.1/0.05)
@@ -68,12 +104,27 @@ POINTS = {
                      E_exc=24.0, E_inh=24.0),
 }
 # the async preset is Fig. 5 itself: w(E→I) = 960 = 1.084 J_H, stable (mu = -0.0365 /ms)
-POINTS["EI-async"] = POINTS["EI-fig5"]
-NAME  = "EI-cycle"      # choose one of the above points
-POINT = POINTS[NAME]
+EI_POINTS["EI-async"] = EI_POINTS["EI-fig5"]
+
+# per system: the models, the presets, extra model parameters, fixed_points options, and the
+# parameters shown in the title (name: label)
+SYSTEMS = {
+    "E1": dict(mf=RDMIsingModel, sm=SpinIsingModel, points=E1_POINTS, pops=("E",),
+               extra={}, fp=dict(n_grid=2001),
+               shown={k: k for k in ("J", "E", "beta", "theta", "tau_int", "tau_ref", "K_ref",
+                                     "nu0", "t_abs")}),
+    "EI": dict(mf=RDMWilsonCowan, sm=SpinWilsonCowan, points=EI_POINTS, pops=("E", "I"),
+               extra=dict(E_ratio=0.8),   # excitatory fraction; in the mean field it only
+                                          # weights the aggregates
+               fp={},
+               shown={"w_EE": "w(E→E)", "w_EI": "w(E→I)", "w_IE": "w(I→E)", "w_II": "w(I→I)",
+                      "E_exc": "E_exc", "E_inh": "E_inh"}),
+}
+
+SYSTEM = "EI"           # "E1" | "EI"
+NAME   = "EI-cycle"     # one of that system's points
 
 N       = 20000     # spins in the network model
-E_RATIO = 0.8       # excitatory fraction; in the mean field it only weights the aggregates
 hazard  = "poisson_exact"   # "poisson_exact" | "poisson" | "bernoulli"
 IC      = "silent"          # "silent" | "random", the same start for both models
 AGE_MAX = 25.0              # ms, age window of the "random" start
@@ -81,9 +132,10 @@ AGE_MAX = 25.0              # ms, age window of the "random" start
 # numerical parameters
 dt     = 0.1       # ms, solver step; must divide t_abs
 TOL    = 1e-2      # truncation tolerance: sets the mean field's Q and the spin EPR's lookahead
-DEVICE = 'cpu'     # 'cuda' if torch.cuda.is_available() else 'cpu'
+DEVICE = 'cpu'     # faster than cuda for a single system
 
-T_EQUI, T_MEAS = 1000.0, 2000.0  # ms: equilibration, then entropy recording
+T_EQUI, T_MEAS = 1000.0, 2000.0  # ms: equilibration, then entropy recording; T_MEAS holds
+                                 # >= 30 periods on the oscillating presets
 STORE_SPIKES = False   # keep the spin raster of the recording, for the spin ISI CV;
                        # int8 (T_MEAS/dt, N): 400 MB at the defaults
 
@@ -95,14 +147,16 @@ overwrite = False   # the hash covers every parameter,
 
 # ── Paths, dicts & switches ──────────────────────────────────────────────────
 
-PARAMS: dict = dict(POINT, E_ratio=E_RATIO, dt=dt, hazard=hazard)
+SYS    = SYSTEMS[SYSTEM]
+POINT  = SYS["points"][NAME]
+POPS   = SYS["pops"]
+M      = len(POPS)
+PARAMS: dict = dict(POINT, **SYS["extra"], dt=dt, hazard=hazard)
 STEPS  = (hlp.n_steps(T_EQUI, dt, name="T_EQUI"), hlp.n_steps(T_MEAS, dt, name="T_MEAS"))
 T_ABS  = POINT["t_abs"]
-POPS   = ("E", "I")
 
 TITLE = (f'{NAME}  ·  hazard={hazard}  ·  dt={dt:g}  ·  ic={IC}  —  '
-         f'w(E→E)={POINT["w_EE"]:g}, w(E→I)={POINT["w_EI"]:g}, w(I→E)={POINT["w_IE"]:g}, '
-         f'w(I→I)={POINT["w_II"]:g}, E_exc={POINT["E_exc"]:g}, E_inh={POINT["E_inh"]:g}')
+         + ', '.join(f'{lab}={POINT[k]:g}' for k, lab in SYS["shown"].items()))
 
 # the parameters name the file, so a changed parameter never reads a stale cache
 CACHE = hlp.cache_path(Path(__file__).stem,
@@ -110,7 +164,7 @@ CACHE = hlp.cache_path(Path(__file__).stem,
                             ic=IC, age_max=AGE_MAX,
                             # only when on, so a default run still finds its existing cache
                             **({"spikes": True} if STORE_SPIKES else {})),
-                       tag=f"{NAME}-{IC}", root=Path(__file__).parents[1] / "cache")
+                       tag=f"{SYSTEM}-{NAME}-{IC}", root=Path(__file__).parents[1] / "cache")
 
 
 # ── Simulation ────────────────────────────────────────────────────────────────
@@ -120,15 +174,16 @@ if run_sim and (overwrite or not CACHE.exists()):
     steps1, steps2 = STEPS
 
     print("Initializing models.")
-    sm = SpinWilsonCowan(N, **PARAMS, ic=IC, age_max=AGE_MAX, tol=TOL, device=DEVICE)
-    mf = RDMWilsonCowan(**PARAMS, ic=IC, age_max=AGE_MAX, tol=TOL, device=DEVICE)
+    sm = SYS["sm"](N, **PARAMS, ic=IC, age_max=AGE_MAX, tol=TOL, device=DEVICE)
+    mf = SYS["mf"](**PARAMS, ic=IC, age_max=AGE_MAX, tol=TOL, device=DEVICE)
 
-    # fixed points (Newton from the physical box, plus the exact 1-D starts when w(I→I) = 0),
-    # and the leading mode of each one's Jacobian: ARPACK, or the growth rate alone by power
-    # iteration where the leading modes are too degenerate for it (growth rate mu < 0 is stable)
-    roots = mf.fixed_points()
-    mu, omega = torch.zeros(len(roots), dtype=torch.float64), torch.zeros(len(roots),
-                                                                          dtype=torch.float64)
+    # fixed points (bracketing for E1; for E-I Newton from the physical box, plus the exact 1-D
+    # starts when w(I→I) = 0), and the leading mode of each one's Jacobian: ARPACK, or the
+    # growth rate alone by power iteration where the leading modes are too degenerate for it
+    # (growth rate mu < 0 is stable)
+    roots = mf.fixed_points(**SYS["fp"])
+    mu, omega = (torch.zeros(len(roots), dtype=torch.float64),
+                 torch.zeros(len(roots), dtype=torch.float64))
     for i, r in enumerate(roots):
         try:
             o = mf.leading_modes(r, k=2)
@@ -155,10 +210,10 @@ if run_sim and (overwrite or not CACHE.exists()):
         "steps": STEPS, "N": N, "Q": mf.Q,
         "mf_traj1": mf_traj1, "mf_traj2": mf_traj2,
         "sm_traj1": sm_traj1, "sm_traj2": sm_traj2,
-        "p_mf": mf.p.cpu(),                 # (2, Q) age distributions, on the mean field's grid
-        "phi_mf": mf.firing_prob().cpu(),   # (2, Q) final hazards, for the stationary ISI density
+        "p_mf": mf.p.cpu(),                 # (M, Q) age distributions, on the mean field's grid
+        "phi_mf": mf.firing_prob().cpu(),   # (M, Q) final hazards, for the stationary ISI density
         "p_sm": sm.fdist(mf.Q).cpu(),
-        "roots": roots.cpu(),               # (R, 2) overlaps
+        "roots": roots.cpu(),               # (R, M) overlaps
         "mu": mu,                           # (R,) leading growth rate of each, 1/ms
         "omega": omega,                     # (R,) and its angular frequency, rad/ms
     }
@@ -169,11 +224,14 @@ if run_sim and (overwrite or not CACHE.exists()):
 # ── Analysis & Plot ───────────────────────────────────────────────────────────
 
 def rows(traj: dict, a: int, b: int) -> dict:
-    """ rate_and_epr of E, I and the aggregate over steps [a, b). """
-    pop = lambda k: {"m_tot": traj["m"][a:b, k], "sigma_tot": traj["sigma"][a:b, k]}
-    tot = {"m_tot": traj["m_tot"][a:b], "sigma_tot": traj["sigma_tot"][a:b]}
-    return {"E": an.rate_and_epr(pop(0), dt, T_ABS), "I": an.rate_and_epr(pop(1), dt, T_ABS),
-            "tot": an.rate_and_epr(tot, dt, T_ABS)}
+    """ rate_and_epr of each population, and of the aggregate when there are two, over steps
+    [a, b). """
+    out = {p: an.rate_and_epr({"m_tot": traj["m"][a:b, k], "sigma_tot": traj["sigma"][a:b, k]},
+                              dt, T_ABS) for k, p in enumerate(POPS)}
+    if M > 1:
+        out["tot"] = an.rate_and_epr({"m_tot": traj["m_tot"][a:b],
+                                      "sigma_tot": traj["sigma_tot"][a:b]}, dt, T_ABS)
+    return out
 
 
 if run_plot:
@@ -184,10 +242,10 @@ if run_plot:
     print(f"Plotting {CACHE.name}.")
     d = torch.load(CACHE, weights_only=False)
     mf_traj2, sm_traj2 = d["mf_traj2"], d["sm_traj2"]
-    r_mf = mf_traj2["m"] / dt * 1e3       # (T, 2), Hz
-    r_sm = sm_traj2["m"] / dt * 1e3
-    s_mf = mf_traj2["sigma"] / dt * 1e3   # (T, 2), nats per neuron per s
-    s_sm = sm_traj2["sigma"] / dt * 1e3
+    r_mf = mf_traj2["m"].double() / dt * 1e3       # (T, M), Hz
+    r_sm = sm_traj2["m"].double() / dt * 1e3
+    s_mf = mf_traj2["sigma"].double() / dt * 1e3   # (T, M), nats per neuron per s
+    s_sm = sm_traj2["sigma"].double() / dt * 1e3
 
     if True:  # conventions table: the mean field over whole cycles of r_E, spins over all
         cyc = an.rate_and_epr({"m_tot": mf_traj2["m"][:, 0],
@@ -197,15 +255,15 @@ if run_plot:
                "Spin Model": rows(sm_traj2, 0, len(r_sm))}
 
         # ISI CV: the mean field's from the stationary ISI density of its final hazard, only
-        # when settled; the spins' from recorded ISIs, only if the spikes were stored
+        # when settled (on a cycle or while ringing that hazard is not an ISI distribution);
+        # the spins' from recorded ISIs, only if the spikes were stored
         settled = cyc["state"] == "settled"
-        N_E = int(E_RATIO * N)
+        edges = [0, int(SYS["extra"].get("E_ratio", 1.0) * N), N][:M + 1]
         cv = {"Mean Field": {p: an.isi_cv(d["phi_mf"][k], dt) if settled else None
                              for k, p in enumerate(POPS)},
-              "Spin Model": {p: an.isi_cv_spikes(s, dt) if s is not None else None
-                             for p, s in zip(POPS, (sm_traj2["s"][:, :N_E],
-                                                    sm_traj2["s"][:, N_E:])
-                                             if "s" in sm_traj2 else (None, None))}}
+              "Spin Model": {p: an.isi_cv_spikes(sm_traj2["s"][:, edges[k]:edges[k + 1]], dt)
+                                if "s" in sm_traj2 else None
+                             for k, p in enumerate(POPS)}}
         if cyc["state"] == "settling":
             cycles = f"settling ({cyc['amp_ratio']:.3f})"
         else:
@@ -229,7 +287,7 @@ if run_plot:
         for k, o in out.items():
             for j, p in enumerate(POPS):
                 per = (per_mf if k == "Mean Field" or not n
-                       else an.noisy_cycles(r_sm[:, j].double(), dt, per_mf)[1])
+                       else an.noisy_cycles(r_sm[:, j], dt, per_mf)[1])
                 how = ("whole cycles of r_E" if k == "Mean Field"
                        else "crossings of the smoothed rate")
                 print(f"  {k:<11} {p}: period {per:9.3f} ({how})   mean ISI "
@@ -237,24 +295,30 @@ if run_plot:
 
         print("\nmean-field fixed points (leading mode of the Jacobian):")
         for r, u, w in zip(d["roots"], d["mu"], d["omega"]):
-            print(f"  r_E {r[0] / dt * 1e3:9.4f}  r_I {r[1] / dt * 1e3:9.4f} Hz   μ "
-                  f"{u:+.6f} /ms  f {abs(w) / (2 * math.pi) * 1e3:7.3f} Hz  "
+            rates = "  ".join(f"r_{p} {r[k] / dt * 1e3:9.4f}" for k, p in enumerate(POPS))
+            print(f"  {rates} Hz   μ {u:+.6f} /ms  f {abs(w) / (2 * math.pi) * 1e3:7.3f} Hz  "
                   f"({'stable' if u < 0 else 'unstable'})")
 
     if True:  # cycle, last stretch, sigma against r, age distributions
-        # E and I overlaid, the aggregate (E_RATIO-weighted, as m_tot) in its own column
-        w = torch.tensor([E_RATIO, 1 - E_RATIO], dtype=torch.float64)
-        tot = lambda x, x_tot: torch.cat([x.double(), x_tot.double()[:, None] / dt * 1e3], 1)
-        ages = lambda p: torch.cat([p.double(), (w @ p.double())[None]])
-        rp.mf_vs_sm(tot(r_mf, mf_traj2["m_tot"]), tot(s_mf, mf_traj2["sigma_tot"]),
-                    tot(r_sm, sm_traj2["m_tot"]), tot(s_sm, sm_traj2["sigma_tot"]),
-                    ages(d["p_mf"]), ages(d["p_sm"]), dt, pops=POPS + ("tot",),
-                    panels=(POPS, ("tot",)),
-                    fixed_points=[(torch.cat([r, (w @ r.double())[None]]) / dt * 1e3,
-                                   bool(u < 0)) for r, u in zip(d["roots"], d["mu"])],
-                    title=TITLE)
+        hz = lambda x: x.double() / dt * 1e3
+        fps = [(hz(r), bool(u < 0)) for r, u in zip(d["roots"], d["mu"])]
+        if M == 1:
+            rp.mf_vs_sm(r_mf, s_mf, r_sm, s_sm, d["p_mf"], d["p_sm"], dt, pops=POPS,
+                        fixed_points=fps, title=TITLE)
+        else:
+            # E and I overlaid, the aggregate (E_ratio-weighted, as m_tot) in its own column
+            e = SYS["extra"]["E_ratio"]
+            w = torch.tensor([e, 1 - e], dtype=torch.float64)
+            tot = lambda x, x_tot: torch.cat([x, hz(x_tot)[:, None]], 1)
+            ages = lambda p: torch.cat([p.double(), (w @ p.double())[None]])
+            rp.mf_vs_sm(tot(r_mf, mf_traj2["m_tot"]), tot(s_mf, mf_traj2["sigma_tot"]),
+                        tot(r_sm, sm_traj2["m_tot"]), tot(s_sm, sm_traj2["sigma_tot"]),
+                        ages(d["p_mf"]), ages(d["p_sm"]), dt, pops=POPS + ("tot",),
+                        panels=(POPS, ("tot",)),
+                        fixed_points=[(torch.cat([r, (w @ r)[None]]), s) for r, s in fps],
+                        title=TITLE)
 
-    if True:  # attractor in the (r_E, r_I) plane, with the mean field's fixed points
+    if M == 2:  # attractor in the (r_E, r_I) plane, with the mean field's fixed points
         fig, ax = plt.subplots(figsize=(7, 6))
         ax.plot(r_sm[:, 0], r_sm[:, 1], '.', color='C0', alpha=0.15, markersize=2,
                 label='Spin Model')

@@ -46,7 +46,7 @@ r_E = 21.75 Hz and r_I = 18.69 Hz at the crossing. The fixed point is unstable *
 | `EI-cycle` | 865 | 0.976 | cycle, r_E 4.9–97 Hz, period 49.8 ms |
 | `EI-burst` | 800 | 0.903 | bursts past the ceiling, r_E up to 678 Hz; **not dt-resolved** |
 
-The presets are defined in `scripts/wc_mf_vs_sm.py`; the onset, cycle and burst presets are
+The presets are defined in `scripts/mf_vs_sm.py` (`EI_POINTS`); the onset, cycle and burst presets are
 copied into `scripts/ei_sigma_order.py`.
 
 ### Mean field against spins
@@ -89,7 +89,7 @@ For calibration, from the E1 reference:
 
 With identical neurons and equal weight rows, both populations receive the same input, so the
 mean field must collapse onto one population with J = 960 − 1200 = −240 mV·ms (preset
-`I1-fig5-collapsed` in `scripts/ising_mf_vs_sm.py`).
+`I1-fig5-collapsed` in `scripts/mf_vs_sm.py`, `E1_POINTS`).
 - **Mean field:** r_E = r_I = 16.913 Hz = the single population. σ is round-off (about
   1e−13), 0 cycles, ISI CV 0.3548.
 - **Spins:** the single population gives 16.913 Hz with σ = 0.0018 nats/s. The E–I network
@@ -188,10 +188,10 @@ takes 49 s, against about 2 h with dense spectra.
 
 | script | what it does |
 |---|---|
-| `scripts/wc_mf_vs_sm.py` | one preset, mean field against spins: conventions table per population, rate and σ against time, the attractor in (r_E, r_I) with the fixed points, age distributions |
+| `scripts/mf_vs_sm.py` | one system (`SYSTEM = "E1"` or `"EI"`) and one preset, mean field against spins: conventions table per population, rate and σ against time, the attractor in (r_E, r_I) with the fixed points, age distributions |
 | `scripts/ei_bifurcations.py` | the bifurcations along w(E→I), via `stability.scan_cut` and `find_bifurcations` |
 | `scripts/ei_sigma_order.py` | dt-order of the oscillating presets; tables and phase profiles in `scripts/figures/EI-sigma_order/` |
-| `scripts/ising_mf_vs_sm.py` | holds `I1-fig5-collapsed` for the collapse check |
+| `scripts/mf_vs_sm.py`, `SYSTEM = "E1"` | holds `I1-fig5-collapsed` for the collapse check |
 
 ## Open
 

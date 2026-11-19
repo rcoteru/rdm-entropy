@@ -1,7 +1,7 @@
 """ Mean-field 1-D scans across the oscillatory transition, one cut per system: the E1 single
 excitatory population along J at E = 15 mV, and the E-I network along w(E→I) through Schwalger
 2017 Fig. 5. Mean field only (the spins were checked against it at the presets, see
-e1_mf_vs_sm.py and ei_mf_vs_sm.py).
+mf_vs_sm.py).
 
 Per value of the cut, at one dt (exploration, not a converged number: no dt check): the rate
 (mean, and its range over the cycle) and the entropy production per population and for the
