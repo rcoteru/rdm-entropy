@@ -16,7 +16,8 @@ Each section answers one question:
                           unit circle -- Hopf, period-doubling, branch point -- (bisected with
                           ARPACK).
   Attractors              what does a run actually reach? classify_attractor and
-                          compare_starts, on trajectories from batched runs. Not a bifurcation
+                          compare_starts, on trajectories from batched runs; resolve_settling
+                          for the runs too slow near a bifurcation to have got there. Not a bifurcation
                           question: a cycle growing into bursts, or one coexisting with a
                           stable fixed point, is invisible to the fixed points.
 
@@ -649,6 +650,28 @@ def classify_attractor(r: torch.Tensor, ceiling: float, pop: int = 0,
         else:
             ratio = an.cycle_amplitude_ratio(y)
             out.append("cycle" if abs(ratio - 1) <= ratio_tol else "settling")
+    return out
+
+
+def resolve_settling(classes: Sequence[str], stable: torch.Tensor,
+                     amp_ratio: torch.Tensor) -> list[str]:
+    """ classify_attractor's "settling" runs given the class they are heading for, from the
+    fixed points instead of a longer run: near a Hopf the leading growth rate goes to zero, so
+    any finite run leaves a band of cells still in their transient, however long.
+
+    A settling run that is decaying (amp_ratio < 1) where a stable fixed point exists is
+    ringing onto it: "async". One that is growing (amp_ratio > 1) where none does is heading
+    for a cycle: "cycle" (the small one off a supercritical Hopf; a run that would grow on
+    into bursts is not told apart). Where the trend and the stability disagree -- decaying with
+    no stable fixed point, or growing with one, as a subcritical Hopf or bistability would --
+    it stays "settling". `stable` (B,) bool, `amp_ratio` (B,) as in analysis.cycle_summary. """
+    out = []
+    for c, st, q in zip(classes, stable.tolist(), amp_ratio.tolist()):
+        if c == "settling" and st and q < 1:
+            c = "async"
+        elif c == "settling" and not st and q > 1:
+            c = "cycle"
+        out.append(c)
     return out
 
 

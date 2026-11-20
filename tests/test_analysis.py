@@ -132,3 +132,4 @@ def test_cycle_summary_on_a_cycle_and_a_constant():
     assert out["r_mean"][:, 0].tolist() == pytest.approx([20.0, 7.0], abs=1e-2)
     assert out["sigma"][:, 0].tolist() == pytest.approx([40.0, 14.0], abs=2e-2)
     assert out["r_max"][0, 0] == pytest.approx(30.0, abs=1e-2)
+    assert out["amp_ratio"][0] == pytest.approx(1.0, abs=1e-3) and math.isnan(out["amp_ratio"][1])
