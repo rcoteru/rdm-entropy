@@ -25,11 +25,11 @@ J_FP, J_CYC = 10.0, 17.0
 def test_refractory_kernel_matches_spin_model(dt, t_abs):
     """ The refractory term a spin's hazard sees at age n, simulated through update(), is the
     mean field's R(n): same hold through the dead time, same decay after it. """
-    tau_ref, K_ref, tau_int = 3.0, 2.0, 12.0
+    u_r, tau_int = -2.0, 12.0
     kw = {"dt": dt, "t_abs": t_abs, "hazard": "poisson_exact"}
     torch.manual_seed(0)
-    sm = SpinIsingModel(200, 0.0, 0.0, 1.0, 0.0, tau_int, tau_ref, K_ref, ic="silent", **kw)
-    mf = RDMIsingModel(0.0, 0.0, 1.0, 0.0, tau_int, tau_ref, K_ref, **kw)
+    sm = SpinIsingModel(200, 0.0, 0.0, 1.0, 0.0, tau_int, u_r=u_r, ic="silent", **kw)
+    mf = RDMIsingModel(0.0, 0.0, 1.0, 0.0, tau_int, u_r=u_r, **kw)
     ref = mf.R[0].float()
     seen = torch.zeros(sm.N, dtype=torch.bool)
     for _ in range(int(60 / dt)):
@@ -46,13 +46,13 @@ def test_synaptic_clamp_matches_spin_model(t_abs):
     """ The synaptic term, forward and reverse, is held at 0 through the dead time and
     integrates from its end, in the spins exactly as in the mean field. At J = 0 the input is
     the constant E, so a spin's S at age n -- and its reverse S at reverse age n, the time to
-    its next spike -- is the mean field's stationary S(n). K_ref = 0 and beta = 1, theta = 0,
+    its next spike -- is the mean field's stationary S(n). u_r = 0 and beta = 1, theta = 0,
     so the reverse field the EPR reports is S_rev itself. """
     dt, E, tau_int = 0.25, 2.0, 3.0
     kw = {"dt": dt, "t_abs": t_abs, "hazard": "poisson_exact"}
     torch.manual_seed(0)
-    sm = SpinIsingModel(200, 0.0, E, 1.0, 0.0, tau_int, 1.0, 0.0, ic="silent", **kw)
-    mf = RDMIsingModel(0.0, E, 1.0, 0.0, tau_int, 1.0, 0.0, **kw)
+    sm = SpinIsingModel(200, 0.0, E, 1.0, 0.0, tau_int, u_r=0.0, ic="silent", **kw)
+    mf = RDMIsingModel(0.0, E, 1.0, 0.0, tau_int, u_r=0.0, **kw)
     S_mf = eq.compute_stationary_forward_field(torch.tensor(E), mf.alpha_int[0],
                                                  mf.blocked[0]).float()
     assert int(mf.n_abs) == (3 if t_abs else 0)
@@ -80,8 +80,8 @@ def test_the_realised_dead_time_is_t_abs():
     """ The shortest interspike interval the spins realise is t_abs, on a step finer than it. """
     t_abs, N, dt = 1.0, 4000, 0.2
     torch.manual_seed(0)
-    sm = SpinIsingModel(N=N, J=0.0, E=6.0, beta=6.0, theta=0.0, tau_int=5.0, tau_ref=4.0,
-                        K_ref=0.0, dt=dt, t_abs=t_abs, hazard="poisson_exact", ic="silent")
+    sm = SpinIsingModel(N=N, J=0.0, E=6.0, beta=6.0, theta=0.0, tau_int=5.0, u_r=0.0,
+                        dt=dt, t_abs=t_abs, hazard="poisson_exact", ic="silent")
     sm.forward(int(400 / dt))
     last = torch.full((N,), -10**9, dtype=torch.long)
     worst, seen = 10**9, 0

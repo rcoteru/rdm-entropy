@@ -16,8 +16,8 @@ from rdme.mean_field import RDMWilsonCowanBatch
 
 # Schwalger, Deger & Gerstner 2017 Fig. 5 neuron (Delta_u = 2.5 mV), identical for E and I
 NEURON = dict(beta_E=0.4, beta_I=0.4, theta_E=15.0, theta_I=15.0,
-              tau_int_E=20.0, tau_int_I=20.0, tau_ref_E=1.0, tau_ref_I=1.0,
-              K_ref_E=0.0, K_ref_I=0.0)
+              tau_int_E=20.0, tau_int_I=20.0, u_r_E=0.0, u_r_I=0.0,
+              tau_s_E=3.0, tau_s_I=6.0)
 # w_XY is X onto Y (RDMWilsonCowan stores [[w_EE, w_IE], [w_EI, w_II]], rows = targets)
 FIXED = dict(w_EE=960.0,    # E→E
              w_IE=-1200.0,  # I→E

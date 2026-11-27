@@ -39,11 +39,15 @@ the synaptic term reset to 0 at the spike and CLAMPED there through the dead tim
 the input only once it ends -- the GIF model's voltage clamp at u_r for t_ref (Schwalger,
 Deger & Gerstner 2017, PLoS Comput Biol 13(4): e1005507, Methods: "After each spike the
 voltage is reset to the potential u_r, where it is clamped for an absolute refractory period
-t_ref"; u_r = 0 here), so S and R both run on the time since the window ended. The rest is
-R^a(u) = -K^a exp(-(u - t_abs^a)/tau_ref^a) after the dead time and -infinity during it
-(Gerstner's SRM_0 kernel, so K^a is the amplitude when the window ends; the -infinity is
-applied as an exact mask, lambda = 0 on u < t_abs^a, not as a field value), the input
-I^a(t) = sum_b w^{ab} r^b(t) + E^a, and the closure r^a(t) = int lambda(h^a(u,t)) q^a(u,t) du.
+t_ref"), so S and R both run on the time since the window ended. The rest is the standard
+GIF reset, R^a(u) = u_r^a exp(-(u - t_abs^a)/tau_int^a) after the dead time and -infinity during
+it (the reset potential relaxing at the membrane rate from the end of the window; the -infinity
+is applied as an exact mask, lambda = 0 on u < t_abs^a, not as a field value), the input
+I^a(t) = sum_b w^{ab} z^b(t) + E^a with the synaptic current tau_s^b dz^b/dt = -z^b + r^b (an
+exponential synapse per source population; no adaptation, no delay), and the closure
+r^a(t) = int lambda(h^a(u,t)) q^a(u,t) du. On the reversed path the synaptic current is
+recomputed from the reversed spikes, so the reverse field reads its own input I~, built from
+the future rates (equations, "The synaptic current").
 
 Scheme. Age and time are advanced together on a single grid, du = dt, so cohorts move along
 the characteristics u - t = const exactly and no interpolation or numerical diffusion enters.

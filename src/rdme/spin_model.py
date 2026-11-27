@@ -28,15 +28,16 @@ class SpinModel:
     n: torch.Tensor # (*b, N) neuron ages, dtype long
     S: torch.Tensor # (*b, N) local field state variable, integrated from [D_t-1,...,D_t-Q]
     R: torch.Tensor # (*b, N) refractory state variable
+    z: torch.Tensor # (*b, M) synaptic current: each population's filtered empirical rate, 1/ms
 
     w: torch.Tensor # (M,M), synaptic weigths between populations
     E: torch.Tensor # (M,), external input current for each population
 
     beta: torch.Tensor # (M,), inverse temperature for each population
     theta: torch.Tensor # (M,), firing threshold for each population
-    tau_int: torch.Tensor # (M,), integration time constant for each population
-    tau_ref: torch.Tensor # (M,), refractory time constant for each population
-    K_ref: torch.Tensor # (M,), refractory strength for each population
+    tau_int: torch.Tensor # (M,), membrane (integration) time constant for each population
+    u_r: torch.Tensor # (M,), reset potential for each population, mV from rest
+    tau_s: torch.Tensor # (M,), synaptic time constant of each SOURCE population, ms
 
     device: torch.device    # device to store tensors on
 
@@ -49,7 +50,7 @@ class SpinModel:
 
     def __init__(self, s: torch.Tensor, n: torch.Tensor, S: torch.Tensor, R: torch.Tensor,
              w: torch.Tensor, E: torch.Tensor, beta: torch.Tensor, theta: torch.Tensor,
-             tau_int: torch.Tensor, K_ref: torch.Tensor, tau_ref: torch.Tensor, 
+             tau_int: torch.Tensor, u_r: torch.Tensor, tau_s: torch.Tensor,
              Nm: torch.Tensor, *,
              dt: float, hazard: str, nu0: float = 1.0, t_abs: float = 1.0,
              tol: float = 1e-2, Q: int | None = None):
@@ -85,8 +86,8 @@ class SpinModel:
         assert beta.shape == (M,), f"beta must have shape ({M},).)"
         assert theta.shape == (M,), f"theta must have shape ({M},)."
         assert tau_int.shape == (M,), f"tau_int must have shape ({M},)."
-        assert tau_ref.shape == (M,), f"tau_ref must have shape ({M},)."
-        assert K_ref.shape == (M,), f"K_ref must have shape ({M},)."
+        assert u_r.shape == (M,), f"u_r must have shape ({M},)."
+        assert tau_s.shape == (M,), f"tau_s must have shape ({M},)."
         assert Nm.sum().item() == N, f"Sum of Nm must equal N={N}, got {Nm.sum().item()}"
         
         dt, t_abs, nu0 = resolve_timesteps(dt, t_abs, nu0, hazard)
@@ -101,8 +102,8 @@ class SpinModel:
         
         a_int = eq.tau2alpha(tau_int, dt)
         self.tau_int, self.a_int = tau_int, a_int
-        a_ref = eq.tau2alpha(tau_ref, dt)
-        self.K_ref, self.tau_ref, self.a_ref = K_ref, tau_ref, a_ref
+        self.u_r, self.tau_s = u_r, tau_s
+        self.e_s = eq.synaptic_decay(tau_s, dt)
         
         self.device = w.device
 
@@ -114,14 +115,12 @@ class SpinModel:
 
         # Expand population-level parameters to network level, (N,)
         self.a_int_net = self.a_int[self.pop_idx]
-        self.a_ref_net = self.a_ref[self.pop_idx]
-        # R just after a spike (age 0). Same convention as equations.refractory_kernel, which
-        # evaluates age n at u = (n+1)*dt: R holds at -K_ref through the dead time and decays
-        # only once age exceeds n_abs, so the first eligible age carries exactly -K_ref. With
-        # t_abs = 0 there is no hold, and age 0 already sits one step into the decay.
-        # K_ref = 0 or tau_ref = 0 is no relative term at all.
-        K_eff = torch.where(self.tau_ref > 0, self.K_ref, 0.0)
-        R_reset = -K_eff * (1 - self.a_ref) if t_abs == 0 else -K_eff
+        # R just after a spike (age 0): the standard reset. Same convention as
+        # equations.refractory_kernel, which evaluates age n at u = (n+1)*dt: R holds at u_r
+        # through the dead time and relaxes at the membrane rate only once age exceeds n_abs,
+        # so the first eligible age carries exactly u_r. With t_abs = 0 there is no hold, and
+        # age 0 already sits one step into the decay.
+        R_reset = u_r * (1 - self.a_int) if t_abs == 0 else u_r
         self.R_reset_net = R_reset[self.pop_idx]
         self.theta_net = self.theta[self.pop_idx]
         self.beta_net = self.beta[self.pop_idx]
@@ -137,12 +136,14 @@ class SpinModel:
         if Q is None:
             t_abs_t = torch.as_tensor(t_abs, dtype=w.dtype, device=self.device)
             drive = eq.drive_bound(w, E, t_abs_t, tau_int)
-            U = eq.age_window(beta, K_ref, tau_ref, t_abs_t, tau_int, drive, tol)
+            U = eq.age_window(beta, u_r, t_abs_t, tau_int, drive, tol)
             Q = max(math.ceil(U.max().item() / dt) + 1, int(self.n_abs) + 1, 2)
         if Q <= self.n_abs:
             raise ValueError(f"Q={Q} does not reach past the absolute window "
                              f"({self.n_abs} blocked bins); need Q > n_abs.")
         self.Q = Q
+        # initial condition of the synaptic current: z = the initial (empirical) rate
+        self.z = self.rates()
 
     @property
     def batch_shape(self) -> tuple[int, ...]:
@@ -157,7 +158,7 @@ class SpinModel:
     @classmethod
     def random_start(cls, Nm: torch.Tensor, w: torch.Tensor, E: torch.Tensor, 
                     beta: torch.Tensor, theta: torch.Tensor, 
-                    tau_int: torch.Tensor, tau_ref: torch.Tensor, K_ref: torch.Tensor, 
+                    tau_int: torch.Tensor, u_r: torch.Tensor, tau_s: torch.Tensor,
                     *, dt: float, hazard: str,
                     nu0: float = 1.0, t_abs: float = 1.0, age_max: float = 25.0,
                     tol: float = 1e-2, Q: int | None = None,
@@ -173,11 +174,11 @@ class SpinModel:
         s = (n == 0).int()
         S = torch.zeros(shape, device=device, dtype=torch.float32)
         R = torch.zeros(shape, device=device, dtype=torch.float32)
-        sm = cls(s, n, S, R, w, E, beta, theta, tau_int, K_ref, tau_ref,
+        sm = cls(s, n, S, R, w, E, beta, theta, tau_int, u_r, tau_s,
                  Nm, dt=dt, nu0=nu0, hazard=hazard, t_abs=t_abs, tol=tol, Q=Q)
         # R at each neuron's age, off the same kernel the mean field uses (update()'s R
         # recursion reproduces it bin for bin)
-        kernel = eq.refractory_kernel(K, sm.K_ref[:, None], sm.tau_ref[:, None], dt=sm.dt,
+        kernel = eq.refractory_kernel(K, sm.u_r[:, None], sm.tau_int[:, None], dt=sm.dt,
                                       t_abs=sm.t_abs, device=device)            # (M, K)
         sm.R = kernel[sm.pop_idx, n].to(torch.float32)
         return sm
@@ -185,7 +186,7 @@ class SpinModel:
     @classmethod
     def silent_start(cls, Nm: torch.Tensor, w: torch.Tensor, E: torch.Tensor, 
                     beta: torch.Tensor, theta: torch.Tensor, 
-                    tau_int: torch.Tensor, tau_ref: torch.Tensor, K_ref: torch.Tensor, 
+                    tau_int: torch.Tensor, u_r: torch.Tensor, tau_s: torch.Tensor,
                     *, dt: float, hazard: str,
                     nu0: float = 1.0, t_abs: float = 1.0,
                     tol: float = 1e-2, Q: int | None = None,
@@ -201,7 +202,7 @@ class SpinModel:
         n = torch.full(shape, 2**40, device=device).long()
         S = torch.zeros(shape, device=device, dtype=torch.float32)
         R = torch.zeros(shape, device=device, dtype=torch.float32)
-        return cls(s, n, S, R, w, E, beta, theta, tau_int, K_ref, tau_ref, 
+        return cls(s, n, S, R, w, E, beta, theta, tau_int, u_r, tau_s,
                 Nm, dt=dt, nu0=nu0, hazard=hazard, t_abs=t_abs, tol=tol, Q=Q)
     
     
@@ -237,8 +238,9 @@ class SpinModel:
 
     @torch.inference_mode()
     def total_input(self) -> torch.Tensor:
-        """ I at the current time, I^a_t = sum_b w^{ab} r^b_t + E^a, built from the RATE
-        r = m/dt -- which is why w carries no 1/dt here, exactly as in RDMNetwork.
+        """ I at the current time, I^a_t = sum_b w^{ab} z^b_t + E^a, built from the synaptic
+        current z, a filtered RATE -- which is why w carries no 1/dt here, exactly as in
+        RDMNetwork.
 
         Row = target, column = source, matching w^{ab} ("from b onto a") in the theory
         and compute_total_input in mean_field. The source-first w_XY names the model
@@ -248,7 +250,7 @@ class SpinModel:
     @torch.inference_mode()
     def population_input(self) -> torch.Tensor:
         """ The same input per population, (*b, M): every neuron of a population sees one. """
-        return self.rates() @ self.w.T + self.E
+        return self.z @ self.w.T + self.E
 
     def blocked(self, n: torch.Tensor) -> torch.Tensor:
         """ The absolute window at ages n: True where the neuron cannot fire.
@@ -264,7 +266,7 @@ class SpinModel:
         the rest of the absolute window, and its first eligible age, which has had zero time
         to integrate. S starts integrating the input only when the window ends, as the GIF
         model clamps its voltage at u_r for t_ref (Schwalger, Deger & Gerstner 2017, PLoS
-        Comput Biol 13(4): e1005507, Methods; u_r = 0 here) -- the per-neuron counterpart of
+        Comput Biol 13(4): e1005507, Methods; the reset value u_r is carried by R) -- the per-neuron counterpart of
         equations.update_synaptic_term. With t_abs = 0 (or dt) it is n == 0, the reset alone.
 
         An argument rather than self.n for the reason blocked's is: the reverse passes apply
@@ -274,7 +276,7 @@ class SpinModel:
 
     @torch.inference_mode()
     def field(self) -> torch.Tensor:
-        """ S + R. Inside the absolute window R holds -K_ref, which the hazard never reads:
+        """ S + R. Inside the absolute window R holds u_r, which the hazard never reads:
         the window is the mask, not a field value (see blocked). """
         return self.S + self.R
 
@@ -352,18 +354,21 @@ class SpinModel:
         # update refractory state for next time step: reset if fired, else hold through the
         # dead time and decay after it (self.n is already the new age here)
         self.R = torch.where(fired, self.R_reset_net,
-                             torch.where(self.n > self.n_abs, (1 - self.a_ref_net) * self.R, self.R))
+                             torch.where(self.n > self.n_abs, (1 - self.a_int_net) * self.R, self.R))
+
+        # the synaptic current takes in the new spikes' rate
+        self.z = eq.update_synaptic_current(self.z, self.rates(), self.e_s)
 
     @torch.inference_mode()
     def _snapshot(self) -> tuple[torch.Tensor, ...]:
-        """ The full evolving state: update() reads and writes exactly these four. """
-        return (self.s.clone(), self.n.clone(), self.S.clone(), self.R.clone())
+        """ The full evolving state: update() reads and writes exactly these five. """
+        return (self.s.clone(), self.n.clone(), self.S.clone(), self.R.clone(), self.z.clone())
 
     @torch.inference_mode()
     def _restore(self, snap: tuple[torch.Tensor, ...]) -> None:
         """ Rewind to a snapshot, so a method that had to run past its reported window
         leaves the model where the window ends rather than where the lookahead does. """
-        self.s, self.n, self.S, self.R = snap
+        self.s, self.n, self.S, self.R, self.z = snap
 
     @torch.inference_mode()
     def forward(self, T: int) -> None:
@@ -440,12 +445,16 @@ class SpinModel:
         fires within the lookahead gets its reverse field exactly; one that does not starts
         from the zero boundary d >= lookahead - 1 steps away, and that error is the filter
         tail the mean field's absorbing bin commits at age d*dt --
-        K_ref e^{-(d*dt - t_abs)/tau_ref} + A e^{-(d*dt - t_abs)/tau_int}, drive_bound's A
-        holding in either direction of time. So lookahead defaults to self.Q, the mean field's age
-        window at self.tol: every reported reverse field is then within Delta(U) of its
+        (|u_r| + A) e^{-(d*dt - t_abs)/tau_int}, drive_bound's A holding in either direction of
+        time. The reverse input that field filters is itself the synaptic current recomputed on
+        the reversed path, z~_t = e z~_{t+1} + (1 - e) r_t (equations, "The synaptic current"),
+        which reads the empirical rates L_s = equations.synaptic_lookahead(e) steps further on.
+        So lookahead defaults to self.Q + L_s, self.Q being the mean field's age window at
+        self.tol: every reported reverse field is then within Delta(U) of its
         infinite-lookahead value, and each emission probability off by a factor at most
         1 + tol. A neuron silent through the whole lookahead is not a failure: past U its
-        reverse field has converged wherever its next spike lands.
+        reverse field has converged wherever its next spike lands. z~ is run backwards over
+        each stored window from z~ := r at its end.
 
         Time origin: index 0 is the state this is called on, so the trajectory lines
         up step-for-step with RDMNetwork.entropy_trajectory called on an equivalent
@@ -466,7 +475,7 @@ class SpinModel:
         (B,) for a batch. Optional: s, pot (S + R), fields (hf, hr), each (*b, T, N), and
         fdist (*b, T, M, Q).
         """
-        L = self.Q if lookahead is None else lookahead
+        L = self.Q + eq.synaptic_lookahead(self.e_s) if lookahead is None else lookahead
         if L < 2:
             raise ValueError("lookahead must be >= 2")
         if L <= self.n_abs:
@@ -495,7 +504,8 @@ class SpinModel:
         S_fwd = torch.zeros(shp, device=dev, dtype=torch.float32)
         R_fwd = torch.zeros(shp, device=dev, dtype=torch.float32)
         n_fwd = torch.zeros(shp, device=dev, dtype=torch.long)
-        I = torch.zeros(shp, device=dev, dtype=torch.float32)
+        r_trj = torch.zeros((L,) + self.batch_shape + (self.M,), device=dev,
+                            dtype=torch.float64)
         P_fwd = (torch.zeros((L,) + self.batch_shape + (self.M, Q), device=dev,
                              dtype=torch.float32) if fdist else None)
         end_state = None
@@ -505,7 +515,7 @@ class SpinModel:
             S_fwd[t] = self.S
             R_fwd[t] = self.R
             n_fwd[t] = self.n
-            I[t] = self.total_input()
+            r_trj[t] = self.rates()
             if P_fwd is not None: P_fwd[t] = self.fdist(Q)
             self.update()
             # the tail past the reported window is lookahead for the reverse recursion,
@@ -520,14 +530,20 @@ class SpinModel:
         # which is a function of age rather than of R.
         n_rev = torch.zeros(shp, device=dev, dtype=torch.long)
 
+        # the reverse synaptic current, run backwards alongside: z_rev holds z~_{t+1}, started
+        # from z~ := r at the end of the stored trajectory
+        e_s = self.e_s.double()
+        z_rev = r_trj[L - 1]
         for t in tqdm.tqdm(range(L - 2, -1, -1), desc="Reverse pass", disable=not pb):
+            z_rev = eq.update_synaptic_current(z_rev, r_trj[t + 1], e_s)          # z~_{t+1}
+            I_rev = (z_rev @ self.w.T.double() + self.E.double()).float()[..., self.pop_idx]
             fired_t = s_trj[t] == 1
             n_rev[t] = (n_rev[t + 1] + 1).masked_fill_(fired_t, 0)
             S_rev[t] = ((1 - self.a_int_net) * S_rev[t + 1]
-                        + self.a_int_net * I[t + 1]).masked_fill_(self.clamped(n_rev[t]), 0)
+                        + self.a_int_net * I_rev).masked_fill_(self.clamped(n_rev[t]), 0)
             R_rev[t] = torch.where(fired_t, self.R_reset_net,
                                    torch.where(n_rev[t] > self.n_abs,
-                                               (1 - self.a_ref_net) * R_rev[t + 1], R_rev[t + 1]))
+                                               (1 - self.a_int_net) * R_rev[t + 1], R_rev[t + 1]))
 
         hf = self.beta_net * (S_fwd + R_fwd - self.theta_net)
         hr = self.beta_net * (S_rev + R_rev - self.theta_net)
@@ -592,9 +608,9 @@ class SpinModel:
         acc = torch.float64
 
         # The window holds only what the reverse pass reads, time-leading: the spikes, and the
-        # input per POPULATION (every neuron of one sees the same), expanded on use.
+        # rate per POPULATION, from which the reverse input is rebuilt backwards on use.
         s_win = torch.zeros((W,) + lead + (N,), device=dev, dtype=torch.int8)
-        I_win = torch.zeros((W,) + lead + (M,), device=dev, dtype=store_dtype)
+        r_win = torch.zeros((W,) + lead + (M,), device=dev, dtype=store_dtype)
 
         out = {k: torch.zeros(lead + (T,), device=dev, dtype=acc)
                for k in ("m_tot", "H_fwd_tot", "H_rev_tot")}
@@ -608,6 +624,7 @@ class SpinModel:
             out["hr"] = torch.zeros(lead + (T, N), device=dev, dtype=store_dtype)
 
         g, end_state = 0, None      # g: global index of the live state
+        e_s, w_T, E = self.e_s.to(acc), self.w.T.to(acc), self.E.to(acc)
 
         def step(j):
             """ Store state g in window slot j and advance it, scoring the forward half of the
@@ -616,7 +633,7 @@ class SpinModel:
             lookahead, so the state at T is remembered for the rewind. """
             nonlocal g, end_state
             s_win[j] = self.s
-            I_win[j].copy_(self.population_input())
+            r_win[j].copy_(self.rates())
             if g < T:
                 sc = self.s.to(store_dtype)
                 out["m_tot"][..., g] = sc.mean(dim=-1, dtype=acc)
@@ -649,23 +666,28 @@ class SpinModel:
                 first = False
             else:
                 s_win[:overlap].copy_(s_win[chunk:])
-                I_win[:overlap].copy_(I_win[chunk:])
+                r_win[:overlap].copy_(r_win[chunk:])
                 for j in range(overlap, W):
                     step(j)
 
             n_emit = min(chunk, T - emitted)
 
             h_rev.zero_(); x_rev.zero_(); a_rev.zero_()
+            # the reverse synaptic current, backwards over the window from z~ := r at its end;
+            # z_rev holds z~_{t+1} when it is read
+            z_rev = r_win[W - 1].to(acc)
             for t in range(W - 2, 0, -1):
+                z_rev = eq.update_synaptic_current(z_rev, r_win[t + 1].to(acc), e_s)
+                I_rev = (z_rev @ w_T + E).to(store_dtype)
                 fired = s_win[t].bool()
                 a_rev.add_(1)
                 a_rev.masked_fill_(fired, 0)
-                h_rev.mul_(1.0 - self.a_int_net).addcmul_(I_win[t + 1][..., self.pop_idx],
+                h_rev.mul_(1.0 - self.a_int_net).addcmul_(I_rev[..., self.pop_idx],
                                                           self.a_int_net)
                 h_rev.masked_fill_(self.clamped(a_rev), 0.0)
                 x_rev = torch.where(fired, self.R_reset_net,
                                     torch.where(a_rev > self.n_abs,
-                                                (1.0 - self.a_ref_net) * x_rev, x_rev))
+                                                (1.0 - self.a_int_net) * x_rev, x_rev))
 
                 # h_rev/x_rev now hold the reverse field at window index t, which is
                 # the one that emits s[t-1] -- so it pairs with the bond (t-1, t)
@@ -696,8 +718,8 @@ class SpinModel:
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 def SpinIsingModel(N: int, J: float, E: float, beta: float, theta: float,
-               tau_int: float, tau_ref: float, K_ref: float,
-               *, dt: float, hazard: str, nu0: float = 1.0,
+               tau_int: float, *, u_r: float = 0.0, tau_s: float = 3.0,
+               dt: float, hazard: str, nu0: float = 1.0,
                t_abs: float = 1.0,
                device: str = "cpu", ic: str = "silent", age_max: float = 25.0,
                tol: float = 1e-2, Q: int | None = None,
@@ -705,7 +727,8 @@ def SpinIsingModel(N: int, J: float, E: float, beta: float, theta: float,
     
     """ Construct an Ising SpinModel. J is in physical units: pass J, never J/dt -- the
     same convention as the mean field, stated in equations.compute_total_input. B gives a
-    batch of B independent replicas (seeds) of the same network; None gives one. """
+    batch of B independent replicas (seeds) of the same network; None gives one. tau_s
+    defaults to the excitatory 3 ms. """
 
     M = 1
     Nm = torch.tensor([N], device=device)
@@ -714,17 +737,17 @@ def SpinIsingModel(N: int, J: float, E: float, beta: float, theta: float,
     beta_vec = torch.full((M,), beta, device=device, dtype=torch.float32)
     theta_vec = torch.full((M,), theta, device=device, dtype=torch.float32)
     tau_int_vec = torch.full((M,), tau_int, device=device, dtype=torch.float32)
-    tau_ref_vec = torch.full((M,), tau_ref, device=device, dtype=torch.float32)
-    K_ref_vec = torch.full((M,), K_ref, device=device, dtype=torch.float32)
+    u_r_vec = torch.full((M,), u_r, device=device, dtype=torch.float32)
+    tau_s_vec = torch.full((M,), tau_s, device=device, dtype=torch.float32)
 
     if ic == "random":
         return SpinModel.random_start(Nm=Nm, w=w, E=E_vec, beta=beta_vec, theta=theta_vec,
-                                      tau_int=tau_int_vec, tau_ref=tau_ref_vec, K_ref=K_ref_vec,
+                                      tau_int=tau_int_vec, u_r=u_r_vec, tau_s=tau_s_vec,
                                       dt=dt, nu0=nu0, hazard=hazard, t_abs=t_abs,
                                       age_max=age_max, tol=tol, Q=Q, B=B)
     elif ic == "silent":
         return SpinModel.silent_start(Nm=Nm, w=w, E=E_vec, beta=beta_vec, theta=theta_vec,
-                                  tau_int=tau_int_vec, tau_ref=tau_ref_vec, K_ref=K_ref_vec,
+                                  tau_int=tau_int_vec, u_r=u_r_vec, tau_s=tau_s_vec,
                                   dt=dt, nu0=nu0, hazard=hazard, t_abs=t_abs, tol=tol, Q=Q, B=B)
     else:
         raise ValueError(f"Unknown initial condition '{ic}'")
@@ -745,11 +768,9 @@ def SpinWilsonCowan(
         theta_I: float,
         tau_int_E: float,
         tau_int_I: float,
-        tau_ref_E: float,
-        tau_ref_I: float,
- 
-        K_ref_E: float, K_ref_I: float,
-        *, dt: float, hazard: str, nu0: float = 1.0,
+        *, u_r_E: float = 0.0, u_r_I: float = 0.0,
+        tau_s_E: float = 3.0, tau_s_I: float = 6.0,
+        dt: float, hazard: str, nu0: float = 1.0,
         t_abs: float = 1.0,
         device: str = "cpu", ic: str = "silent", age_max: float = 25.0,
         tol: float = 1e-2, Q: int | None = None,
@@ -758,7 +779,8 @@ def SpinWilsonCowan(
     
     """ Construct a Wilson-Cowan SpinModel. Weights are in physical units: pass w_EE, never
     w_EE/dt -- the same convention as the mean field, in equations.compute_total_input. B gives
-    a batch of B independent replicas (seeds) of the same network; None gives one. """
+    a batch of B independent replicas (seeds) of the same network; None gives one. tau_s_X is
+    the synaptic time constant of population X's outgoing synapses. """
 
     # split on E_ratio directly, as RDMWilsonCowan does: going through (1 - E_ratio)
     # rounds the wrong way for ratios with no exact binary form (1 - 0.8 = 0.19999...,
@@ -772,15 +794,15 @@ def SpinWilsonCowan(
     beta_vec = torch.tensor([beta_E, beta_I], device=device, dtype=torch.float32)
     theta_vec = torch.tensor([theta_E, theta_I], device=device, dtype=torch.float32)
     tau_int_vec = torch.tensor([tau_int_E, tau_int_I], device=device, dtype=torch.float32)
-    tau_ref_vec = torch.tensor([tau_ref_E, tau_ref_I], device=device, dtype=torch.float32)
-    K_ref_vec = torch.tensor([K_ref_E, K_ref_I], device=device, dtype=torch.float32)
+    u_r_vec = torch.tensor([u_r_E, u_r_I], device=device, dtype=torch.float32)
+    tau_s_vec = torch.tensor([tau_s_E, tau_s_I], device=device, dtype=torch.float32)
 
     if ic == "random":
         return SpinModel.random_start(Nm=Nm, w=w, E=E_vec, beta=beta_vec,
                                       theta=theta_vec,
                                       tau_int=tau_int_vec,
-                                      tau_ref=tau_ref_vec,
-                                      K_ref=K_ref_vec,
+                                      u_r=u_r_vec,
+                                      tau_s=tau_s_vec,
                                       dt=dt, nu0=nu0, hazard=hazard, t_abs=t_abs,
                                       age_max=age_max, tol=tol, Q=Q, B=B)
     elif ic == "silent":
@@ -788,8 +810,8 @@ def SpinWilsonCowan(
                                       beta=beta_vec,
                                       theta=theta_vec,
                                       tau_int=tau_int_vec,
-                                      tau_ref=tau_ref_vec,
-                                      K_ref=K_ref_vec,
+                                      u_r=u_r_vec,
+                                      tau_s=tau_s_vec,
                                       dt=dt, nu0=nu0, hazard=hazard, t_abs=t_abs, tol=tol, Q=Q, B=B)
     else:
         raise ValueError(f"Unknown initial condition '{ic}'")

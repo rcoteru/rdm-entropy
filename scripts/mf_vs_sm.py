@@ -20,19 +20,19 @@ from rdme.spin_model import SpinIsingModel, SpinWilsonCowan
 # ── Parameters ────────────────────────────────────────────────────────────────
 
 # Schwalger, Deger & Gerstner 2017, Fig. 3 neuron (E1): LIF with exponential escape noise,
-# c = 10 Hz, Delta_u = 2 mV, u_th = 15 mV, tau_m = 20 ms, t_ref = 4 ms; no relative
-# refractoriness (K_ref = 0, so tau_ref is unused)
-E1_NEURON = dict(beta=0.5, theta=15.0, tau_int=20.0, tau_ref=1.0, K_ref=0.0, nu0=0.01, t_abs=4.0)
+# c = 10 Hz, Delta_u = 2 mV, u_th = 15 mV, tau_m = 20 ms, t_ref = 4 ms; reset to rest (u_r = 0)
+# and exponential synapses of 3 ms (E) and 6 ms (I), Table 1
+E1_NEURON = dict(beta=0.5, theta=15.0, tau_int=20.0, u_r=0.0, tau_s=3.0, nu0=0.01, t_abs=4.0)
 # Fig. 5 neuron (E-I), identical for E and I: as above but Delta_u = 2.5 mV (beta = 0.4 /mV)
 EI_NEURON = dict(beta_E=0.4, beta_I=0.4, theta_E=15.0, theta_I=15.0,
-                 tau_int_E=20.0, tau_int_I=20.0, tau_ref_E=1.0, tau_ref_I=1.0,
-                 K_ref_E=0.0, K_ref_I=0.0, nu0=0.01, t_abs=4.0)
+                 tau_int_E=20.0, tau_int_I=20.0, u_r_E=0.0, u_r_I=0.0,
+                 tau_s_E=3.0, tau_s_I=6.0, nu0=0.01, t_abs=4.0)
 
 # model points: J and the weights physical (mV ms, not divided by dt), on the rate in 1/ms;
-# nu0 in 1/ms (Poisson reference rate), t_abs / tau_int / tau_ref in ms
+# nu0 in 1/ms (Poisson reference rate), t_abs / tau_int / tau_s in ms, u_r in mV
 E1_POINTS = {
     "default": dict(J=15.0, E=0.0, beta=6.0, theta=0.5,
-                    tau_int=15.0, tau_ref=20.0, K_ref=15.0,
+                    tau_int=15.0, u_r=-15.0, tau_s=3.0,
                     nu0=1.0, t_abs=1.0),
     # Schwalger 2017 Fig. 3: uncoupled; paper reports 6.6 Hz / CV 0.66 at E = 15 mV and
     # 37 Hz / CV 0.2 at E = 30 mV
@@ -111,7 +111,7 @@ EI_POINTS["EI-async"] = EI_POINTS["EI-fig5"]
 SYSTEMS = {
     "E1": dict(mf=RDMIsingModel, sm=SpinIsingModel, points=E1_POINTS, pops=("E",),
                extra={}, fp=dict(n_grid=2001),
-               shown={k: k for k in ("J", "E", "beta", "theta", "tau_int", "tau_ref", "K_ref",
+               shown={k: k for k in ("J", "E", "beta", "theta", "tau_int", "u_r", "tau_s",
                                      "nu0", "t_abs")}),
     "EI": dict(mf=RDMWilsonCowan, sm=SpinWilsonCowan, points=EI_POINTS, pops=("E", "I"),
                extra=dict(E_ratio=0.8),   # excitatory fraction; in the mean field it only

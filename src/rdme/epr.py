@@ -32,12 +32,13 @@ from rdme.hazards import Hazard
 # every member of the family.
 
 def compute_reverse_synaptic_term(
-        I: torch.Tensor,       # (..., Q) buffered I[j] = input at time t+j
+        I: torch.Tensor,       # (..., Q) buffered I[j] = reverse input at time t+j
         alpha: float | torch.Tensor,   # integration kernel scaling factor
         blocked: torch.Tensor,         # (..., Q) bool, the absolute window
         ) -> torch.Tensor:             # (..., Q) backward field S^dagger_t(n)
     """ Age-dependent backward (time-reversed) field from a buffered trajectory of future
-    population inputs, via a kernel-weighted cumulative sum:
+    REVERSE inputs I~ (the synaptic current recomputed on the reversed path; equations, "The
+    synaptic current"), via a kernel-weighted cumulative sum:
 
         S^dagger(n) = sum_{tau=1..e_n} kappa_tau * I[tau],   kappa_tau = alpha (1-alpha)^(tau-1)
 
@@ -258,19 +259,22 @@ def poisson_reference_entropy(m: torch.Tensor,    # (...) per-bin firing probabi
 #   the row S_t, for Phi[t, .]: a copy of the model's S lagged K-1 steps, advanced by the
 #     model's own eq.update_synaptic_term on the stored input, so it is the model's S bit for
 #     bit;
-#   the row S_{t+K-1}, for the window-edge hazards: the model's LIVE S, passed in by the caller
-#     at the step it is current, so the observer keeps no copy of it;
+#   the row S_{t+K-1}, for the window-edge hazards: the model's S at t+K-1, passed in by the
+#     caller -- only its last two ages are read, so the caller may pass just those;
 #   the two diagonals S_{t+j}(j) and S_{t+1+j}(j): the field along the cohorts born at t and
 #     t+1, which depend on nothing but the inputs since their birth, and are rebuilt from the
 #     input window every step by synaptic_diagonal.
 #
-# State per population is therefore O(Q): three (Q,) rows, G (K,), and the input window (K-1,).
-# It is carried as a plain tuple, valid at the reported time t:
+# State per population is therefore O(Q): three (Q,) rows, G (K,), and the two input windows
+# (K-1,). It is carried as a plain tuple, valid at the reported time t:
 #
-#   (p, S, I, G, logV, L_end)
+#   (p, S, I, Ir, G, logV, L_end)
 #     p        (..., Q)    p_t, the reported marginal, lagging the model by K-1 steps
 #     S        (..., Q)    S_t, the model's S lagged K-1 steps
-#     I        (..., K-1)  I_t .. I_{t+K-2}
+#     I        (..., K-1)  I_t .. I_{t+K-2}, the forward input
+#     Ir       (..., K-1)  I~_t .. I~_{t+K-2}, the REVERSE input, w z~ + E with z~ the synaptic
+#                          current recomputed on the reversed path (equations, "The synaptic
+#                          current"); read by the reverse synaptic term and nothing else
 #     G        (..., K)    column sums of the joint, G[k] = p_t(n_dagger = k)
 #     logV     (..., Q)    log survival over the next K-2 steps, per age
 #     L_end    (..., Q)    ln(1 - Phi[t+K-2, min(n+K-2, Q-1)]), at the window-edge hazards
@@ -333,6 +337,7 @@ def _window_edge_ages(Q: int, device) -> torch.Tensor:
 def init_epr_state(p: torch.Tensor,       # (..., Q) p_t
                    S: torch.Tensor,       # (..., Q) S_t
                    I: torch.Tensor,       # (..., K-1) inputs I_t .. I_{t+K-2}
+                   Ir: torch.Tensor,      # (..., K-1) reverse inputs I~_t .. I~_{t+K-2}
                    R: torch.Tensor,
                    blocked: torch.Tensor,
                    alpha: float | torch.Tensor,
@@ -342,8 +347,8 @@ def init_epr_state(p: torch.Tensor,       # (..., Q) p_t
                    nu0: float,
                    dt: float,
                    inplace: bool = False) -> tuple:
-    """ The sliding state (p, S, I, G, logV, L_end) at the first reported step, from S_t and
-    the inputs that follow it.
+    """ The sliding state (p, S, I, Ir, G, logV, L_end) at the first reported step, from S_t
+    and the inputs that follow it (Ir is only carried here, for the reverse field).
 
     G, logV and L_end are sums over the joint's lag axis, so they are accumulated one lag at
     a time, walking S forward along the window with the model's own update: row k of the
@@ -395,7 +400,7 @@ def init_epr_state(p: torch.Tensor,       # (..., Q) p_t
     # own, so the window's last row S_{t+K-1} is never formed here -- the live S carries it
     assert acc is not None                                 # K >= 3: set from k = 1 on
     G[..., K - 1] = (torch.exp(acc).mul_(p) if inplace else torch.exp(acc) * p).sum(dim=-1)
-    return p, S, I, G, logV, L_end
+    return p, S, I, Ir, G, logV, L_end
 
 
 def _edge_field(S: torch.Tensor, R: torch.Tensor, blocked: torch.Tensor, theta,
@@ -403,18 +408,20 @@ def _edge_field(S: torch.Tensor, R: torch.Tensor, blocked: torch.Tensor, theta,
     """ hazard_field(S[a_end], R[a_end], theta) for the window-edge ages a_end = min(n+Q-2, Q-1),
     which are only two: Q-2 for n = 0 and Q-1 for every other n. The field is formed on those
     two and gathered after, the same elementwise sums on the same operands as gathering S and
-    R first, without the two (..., Q) gathers. Returns it with the mask at the same ages. """
-    Q = S.shape[-1]
-    a = _window_edge_ages(Q, S.device) - (Q - 2)
-    return (hazard_field(S[..., Q - 2:], R[..., Q - 2:], theta, inplace)[..., a],
+    R first, without the two (..., Q) gathers. Returns it with the mask at the same ages. Only
+    S's last two ages are read, so S may be the full (..., Q) row or just (..., 2). """
+    Q = R.shape[-1]
+    a = _window_edge_ages(Q, R.device) - (Q - 2)
+    return (hazard_field(S[..., -2:], R[..., Q - 2:], theta, inplace)[..., a],
             blocked[..., Q - 2:][..., a])
 
 
-def _epr_now(p, G, I, I_new, phi_t, lp_t, L_t, R, blocked, alpha, theta, kern: _Kernel,
+def _epr_now(p, G, I, Ir, Ir_new, phi_t, lp_t, L_t, R, blocked, alpha, theta, kern: _Kernel,
              inplace: bool) -> torch.Tensor:
     """ (..., 3) [sigma, H_fwd, H_rev] at the reported t, from the four marginals of J_t: the
     row sums p and column sums G the state carries, column 0 off the hazard row phi_t, and
-    row 0 off the age-0 cohort's diagonal. lp_t and L_t are ln phi_t and ln(1 - phi_t). """
+    row 0 off the age-0 cohort's diagonal (forward input I). The reverse field reads the
+    reverse input Ir, Ir_new. lp_t and L_t are ln phi_t and ln(1 - phi_t). """
     col0 = p * phi_t                                                 # (Q,)  J_t[:, 0]
 
     # row 0: the age-0 cohort's first-passage law, off the diagonal Phi[t+j, j] (K == Q, so
@@ -426,9 +433,9 @@ def _epr_now(p, G, I, I_new, phi_t, lp_t, L_t, R, blocked, alpha, theta, kern: _
     row0 = _first_passage(d, L, p[..., :1], inplace)                 # (..., K), last col bare
     del d, L
 
-    I_full = torch.cat([I, I_new.unsqueeze(-1)], dim=-1)             # I_t .. I_{t+K-1}
-    h_r = hazard_field(anchor_reverse_synaptic_term(I_full, alpha, blocked), R, theta, inplace)
-    del I_full
+    Ir_full = torch.cat([Ir, Ir_new.unsqueeze(-1)], dim=-1)          # I~_t .. I~_{t+K-1}
+    h_r = hazard_field(anchor_reverse_synaptic_term(Ir_full, alpha, blocked), R, theta, inplace)
+    del Ir_full
     lp_r, L_r = kern.logphi(h_r, blocked), kern.log1m(h_r, blocked)  # the reverse needs no Phi
     del h_r
     return epr_from_parts(p, G, col0, row0, lp_t, L_t, lp_r, L_r)
@@ -488,9 +495,10 @@ def _slide_G(G, row0_next, logV_next, p_next, phi_end_next, inplace: bool) -> to
     return G_next
 
 
-def epr_step(state: tuple,                # (p, S, I, G, logV, L_end) at the reported t
-             S_live: torch.Tensor,        # (..., Q) the model's S at t+K-1, the window's edge
+def epr_step(state: tuple,                # (p, S, I, Ir, G, logV, L_end) at the reported t
+             S_live: torch.Tensor,        # (..., Q) or (..., 2) the model's S at t+K-1
              I_new: torch.Tensor,         # (...) the model's input at t+K-1
+             Ir_new: torch.Tensor,        # (...) the reverse input at t+K-1
              R: torch.Tensor,
              blocked: torch.Tensor,
              alpha: float | torch.Tensor,
@@ -501,11 +509,12 @@ def epr_step(state: tuple,                # (p, S, I, G, logV, L_end) at the rep
              dt: float,
              inplace: bool = False):
     """ One timestep of the observer: (state_{t+1}, sigma, H_fwd, H_rev) at the reported t.
-    The state is (p, S, I, G, logV, L_end); see the layout above.
+    The state is (p, S, I, Ir, G, logV, L_end); see the layout above.
 
     The observer lags the model by K-1 steps -- the reverse field needs the input that far into
-    the future -- and is fed the model's live S and live input, both read at time t+K-1 BEFORE
-    the model advances. It never sees the model otherwise: S_t is advanced here, by
+    the future -- and is fed the model's S and input at time t+K-1, read BEFORE the model
+    advances, with the reverse input at the same time (which the caller can only form once the
+    rates some L_s steps further on are known). It never sees the model otherwise: S_t is advanced here, by
     eq.update_synaptic_term on the stored inputs, and p_t by eq.update_age_distribution on
     the Phi[t, .] row this step already needs. Three (Q,) hazard evaluations and two diagonal
     rebuilds replace the (Q, K) joint.
@@ -514,7 +523,7 @@ def epr_step(state: tuple,                # (p, S, I, G, logV, L_end) at the rep
     fresh either way. Every temporary is dropped as soon as it has been read, so the step's
     peak is the new state plus a couple of (..., Q) buffers; inplace reuses the buffers this
     function allocates itself, in the same arithmetic order, and lowers it further. """
-    p, S, I, G, logV, L_end = state
+    p, S, I, Ir, G, logV, L_end = state
     kern = _Kernel(hazard, beta, nu0, dt, inplace)
 
     # the hazard row at time t, shared by H_fwd, column 0, the p update and the logV slide
@@ -522,7 +531,8 @@ def epr_step(state: tuple,                # (p, S, I, G, logV, L_end) at the rep
     lp_t, L_t = kern.logphi(h, blocked), kern.log1m(h, blocked)
     phi_t = kern.phi(h, blocked)                                     # (Q,)
     del h
-    epr = _epr_now(p, G, I, I_new, phi_t, lp_t, L_t, R, blocked, alpha, theta, kern, inplace)
+    epr = _epr_now(p, G, I, Ir, Ir_new, phi_t, lp_t, L_t, R, blocked, alpha, theta, kern,
+                   inplace)
     del lp_t
     p_next = eq.update_age_distribution(p, phi_t)
     del phi_t
@@ -541,7 +551,8 @@ def epr_step(state: tuple,                # (p, S, I, G, logV, L_end) at the rep
     S_next = eq.update_synaptic_term(S.clone(), alpha, I[..., :1], blocked, inplace=True) \
         if inplace else eq.update_synaptic_term(S, alpha, I[..., :1], blocked)
     I_next = torch.cat([I[..., 1:], I_new.unsqueeze(-1)], dim=-1)   # I_{t+1} .. I_{t+K-1}
-    nxt = (p_next, S_next, I_next, G_next, logV_next, L_end_next)
+    Ir_next = torch.cat([Ir[..., 1:], Ir_new.unsqueeze(-1)], dim=-1)
+    nxt = (p_next, S_next, I_next, Ir_next, G_next, logV_next, L_end_next)
     return nxt, epr[..., 0], epr[..., 1], epr[..., 2]
 
 
@@ -646,33 +657,34 @@ def synaptic_window(S: torch.Tensor,      # (..., Q) S_t
     return out
 
 
-def epr_step_joint(state: tuple,       # (p, S, I) at the reported t
-                   S_live, I_new, R, blocked, alpha, beta, theta, hazard: Hazard, nu0: float,
-                   dt: float, inplace: bool = False):
+def epr_step_joint(state: tuple,       # (p, S, I, Ir) at the reported t
+                   S_live, I_new, Ir_new, R, blocked, alpha, beta, theta, hazard: Hazard,
+                   nu0: float, dt: float, inplace: bool = False):
     """ The reference path as an observer: same feed and same return as epr_step, but the EPR
     is read off the explicit (Q, K) joint, rebuilt every step from the lagged S and the input
     window. O(Q^2) per step; it is the oracle the sliding observer is checked against. Its
-    state is only (p_t, S_t, I_t .. I_{t+K-2}); it replays the window's last row itself, so
-    S_live is taken for the shared interface only. """
-    p, S, I = state
+    state is only (p_t, S_t, I_t .. I_{t+K-2}, I~_t .. I~_{t+K-2}); it replays the window's
+    last row itself, so S_live is taken for the shared interface only. """
+    p, S, I, Ir = state
     I_full = torch.cat([I, I_new.unsqueeze(-1)], dim=-1)                # I_t .. I_{t+K-1}
+    Ir_full = torch.cat([Ir, Ir_new.unsqueeze(-1)], dim=-1)             # I~_t .. I~_{t+K-1}
     kern = _Kernel(hazard, beta, nu0, dt, inplace)
     J = joint_distribution(p, synaptic_window(S, I, alpha, blocked), R, blocked, beta, theta,
                            hazard, nu0, dt, inplace=inplace)
     h_f = hazard_field(S, R, theta, inplace)
     lp_f, l1_f = kern.logphi(h_f, blocked), kern.log1m(h_f, blocked)
     phi_f = kern.phi(h_f, blocked)
-    h_r = hazard_field(anchor_reverse_synaptic_term(I_full, alpha, blocked), R, theta, inplace)
+    h_r = hazard_field(anchor_reverse_synaptic_term(Ir_full, alpha, blocked), R, theta, inplace)
     e = epr_from_joint(J, lp_f, l1_f, kern.logphi(h_r, blocked), kern.log1m(h_r, blocked))
     nxt = (eq.update_age_distribution(p, phi_f),
            eq.update_synaptic_term(S, alpha, I[..., :1], blocked),
-           I_full[..., 1:])
+           I_full[..., 1:], Ir_full[..., 1:])
     return nxt, e[..., 0], e[..., 1], e[..., 2]
 
 
-def init_joint_state(p, S, I, R, blocked, alpha, beta, theta, hazard: Hazard, nu0: float,
+def init_joint_state(p, S, I, Ir, R, blocked, alpha, beta, theta, hazard: Hazard, nu0: float,
                      dt: float,
                      inplace: bool = False) -> tuple:
-    """ The joint path's state (p, S, I) at the first reported step: it carries the inputs and
-    rebuilds everything else every step. Same signature as init_epr_state. """
-    return p, S, I
+    """ The joint path's state (p, S, I, Ir) at the first reported step: it carries the inputs
+    and rebuilds everything else every step. Same signature as init_epr_state. """
+    return p, S, I, Ir

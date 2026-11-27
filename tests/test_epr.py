@@ -70,8 +70,10 @@ def test_sliding_epr_matches_the_joint_definition(hazard, dt):
     b = RDMWilsonCowan(**WC, dt=dt, hazard=hazard).entropy_trajectory(40, pb=False,
                                                                      method="joint")
     assert float(a["sigma"].abs().max()) > 1e-8, "the cell must be off its fixed point"
+    # relative as well as absolute: from the silent start the reverse current runs ahead of the
+    # first volley and H_rev of the I population reaches ~1e4 (the spins agree)
     for k in ("m", "sigma", "H_fwd", "H_rev"):
-        assert (a[k] - b[k]).abs().max().item() < 1e-14, k
+        assert torch.allclose(a[k], b[k], rtol=1e-14, atol=1e-14), k
 
 
 def test_batch_matches_single_systems():
@@ -106,8 +108,8 @@ def test_the_poisson_reference_carries_the_dt_divergence():
     rate nu0 it converges; sigma, from which the reference cancels, is untouched. """
     raw, ref, rate = [], [], []
     for dt in (0.1, 0.05, 0.025):
-        net = RDMIsingModel(J=2.0, E=0.5, beta=4.0, theta=0.5, tau_int=8.0, tau_ref=6.0,
-                            K_ref=3.0, dt=dt, nu0=1.0, t_abs=1.0, hazard="poisson_exact")
+        net = RDMIsingModel(J=2.0, E=0.5, beta=4.0, theta=0.5, tau_int=8.0, u_r=-3.0,
+                            dt=dt, nu0=1.0, t_abs=1.0, hazard="poisson_exact")
         net.forward(int(600 / dt))
         t = net.entropy_trajectory(int(40 / dt), pb=False)
         m = t["m"][:, 0]

@@ -4,6 +4,7 @@ step, independent of dt. """
 import pytest
 import torch
 
+import rdme.equations as eq
 import rdme.hazards as hzd
 from conftest import S1
 from rdme import epr
@@ -63,14 +64,18 @@ def test_the_window_bounds_the_entropy_production(J, beta):
     ref = RDMIsingModel(**P, tol=1e-8)
     QR, steps = ref.Q, int(300 / dt)
     ref.forward(int(3000 / dt))
-    ps, Ss, Is = [], [], []
-    for k in range(steps + QR):
+    L_s = eq.synaptic_lookahead(ref.e_s)
+    ps, Ss, Is, rs = [], [], [], []
+    for k in range(steps + QR + 2 * L_s):
         if k < steps:
             ps.append(ref.p.clone())
             Ss.append(ref.S.clone())
         Is.append(ref.total_input().clone())
+        rs.append(ref.rates().clone())
         ref.update()
     I = torch.stack(Is, -1)
+    # the reverse input, from the synaptic current recomputed backwards over the rates
+    Ir = ref.w @ eq.reverse_synaptic_current(torch.stack(rs, -1), ref.e_s) + ref.E[..., None]
 
     def sigma(q):
         prm = (ref.R[..., :q], ref.blocked[..., :q], ref.alpha_int[..., None], ref.beta[..., None],
@@ -79,8 +84,9 @@ def test_the_window_bounds_the_entropy_production(J, beta):
         for t in range(steps):
             p = ps[t][..., :q].clone()
             p[..., -1] = ps[t][..., q - 1:].sum(-1)
-            _, s, _, _ = epr.epr_step_joint((p, Ss[t][..., :q], I[..., t:t + q - 1]), None,
-                                            I[..., t + q - 1], *prm)
+            _, s, _, _ = epr.epr_step_joint((p, Ss[t][..., :q], I[..., t:t + q - 1],
+                                             Ir[..., t:t + q - 1]), None,
+                                            I[..., t + q - 1], Ir[..., t + q - 1], *prm)
             total += float(s)
         return total
 

@@ -53,7 +53,7 @@ torch.set_default_dtype(torch.float64)
 # ── Parameters ────────────────────────────────────────────────────────────────
 
 # Shared with fig_ising_EJ_maps; the two cuts differ only in which of (E, J) is the axis.
-BASE = dict(beta=30.0, theta=1.0, tau_int=20.0, tau_ref=3.0, K_ref=0.0,
+BASE = dict(beta=30.0, theta=1.0, tau_int=20.0, u_r=0.0, tau_s=3.0,
             dt=0.5, dt0=0.5, hazard="async", eps=0.01)
 
 SWEEPS = {

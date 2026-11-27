@@ -47,8 +47,8 @@ def test_stationary_rate_is_the_untruncated_renewal_rate():
 
 @pytest.mark.parametrize("build", [
     lambda: RDMWilsonCowan(**SETTLED, dt=0.2, hazard="poisson_exact"),      # M = 2, Newton
-    lambda: RDMIsingModel(J=30.0, E=0.2, beta=15.0, theta=1.0, tau_int=20.0, tau_ref=3.0,
-                          K_ref=0.0, dt=0.2, hazard="poisson_exact", t_abs=0.0,
+    lambda: RDMIsingModel(J=30.0, E=0.2, beta=15.0, theta=1.0, tau_int=20.0, u_r=0.0,
+                          dt=0.2, hazard="poisson_exact", t_abs=0.0,
                           Q=461),  # 5 roots; no dead time, so no bounded window: Q by hand
 ], ids=["wilson-cowan", "ising-multistable"])
 def test_fixed_points_do_not_move(build):
@@ -76,7 +76,7 @@ def test_stationary_rate_matches_the_dynamics_at_a_fixed_point():
 # The dead-time transfer function
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 #
-# No coupling, K_ref = 0, no input and threshold -x: a renewal process with dead time t_abs and
+# No coupling, u_r = 0, no input and threshold -x: a renewal process with dead time t_abs and
 # constant hazard nu0 e^x, whose rate is eq.renewal_rate. The drive goes through theta, not
 # through E with an instantaneous synapse: S is clamped at 0 on the first eligible bin
 # (equations.update_synaptic_term), which would add a first-order error of its own there.
@@ -84,8 +84,8 @@ def test_stationary_rate_matches_the_dynamics_at_a_fixed_point():
 def _free_run(x, dt, *, nu0=1.0, t_abs=1.0, tol=1e-4, eq_ms=80.0, rec_ms=40.0):
     """ Time-averaged rate: the hard window makes the age distribution ring with period
     t_abs, so one instant of rates() is not the stationary rate. """
-    net = RDMIsingModel(J=0.0, E=0.0, beta=1.0, theta=-x, tau_int=1.0, tau_ref=1.0,
-                        K_ref=0.0, dt=dt, nu0=nu0, t_abs=t_abs, hazard="poisson_exact",
+    net = RDMIsingModel(J=0.0, E=0.0, beta=1.0, theta=-x, tau_int=1.0, u_r=0.0,
+                        dt=dt, nu0=nu0, t_abs=t_abs, hazard="poisson_exact",
                         tol=tol)
     net.forward(int(eq_ms / dt))
     r = float(net.trajectory(int(rec_ms / dt), pb=False)["m"][:, 0].mean()) / dt
@@ -119,7 +119,7 @@ def test_the_dead_time_caps_the_rate():
 
 
 def test_each_element_has_its_own_dead_time():
-    """ t_abs is a kernel parameter like tau_ref, so a batch may sweep it, and each element is
+    """ t_abs is a kernel parameter like u_r, so a batch may sweep it, and each element is
     then the single system with its own window. """
     T_ABS, dt = [0.5, 1.0, 2.0], 0.25
     b = RDMWilsonCowanPoints(**WC, t_abs=torch.tensor(T_ABS), dt=dt, hazard="poisson_exact")
@@ -134,7 +134,7 @@ def test_each_element_has_its_own_dead_time():
 def _two_populations(t_abs, w):
     one = lambda v: [v, v]
     return RDMNetwork(2, torch.tensor(w), [800, 200], one(1.0), one(30.0), one(1.0), one(6.0),
-                      one(3.0), one(0.5), t_abs=t_abs, dt=0.25, hazard="poisson_exact", Q=60)
+                      u_r=one(-0.5), tau_s=one(3.0), t_abs=t_abs, dt=0.25, hazard="poisson_exact", Q=60)
 
 
 def test_each_population_has_its_own_dead_time():
@@ -143,6 +143,6 @@ def test_each_population_has_its_own_dead_time():
     net = _two_populations([2.0, 0.0], [[0.5, -1.0], [1.0, -1.0]])
     assert net.n_abs.tolist() == [7, 0]
     assert net.blocked[0].tolist() == [True] * 7 + [False] * 53 and not net.blocked[1].any()
-    assert net.R[0, 7] == -net.K_ref[0]
-    assert torch.equal(net.R[1], -net.K_ref[1] * torch.exp(-((torch.arange(60) + 1) * 0.25) / 3.0))
+    assert net.R[0, 7] == net.u_r[0]
+    assert torch.equal(net.R[1], net.u_r[1] * torch.exp(-((torch.arange(60) + 1) * 0.25) / 6.0))
     net.forward(200)

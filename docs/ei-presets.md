@@ -12,12 +12,16 @@ says. Placing them by linear stability alone failed (see "What did not work").
 - **Neuron:** Schwalger, Deger & Gerstner 2017, Fig. 5. The same neuron for E and I.
   - LIF with exponential escape noise: β = 0.4 /mV (Δ_u = 2.5 mV), θ = 15 mV,
     ν₀ = 0.01 /ms, t_abs = 4 ms, τ_int = 20 ms.
-  - No relative refractoriness: K_ref = 0, so τ_ref is unused.
+  - Standard reset to rest, u_r = 0 (the reset relaxes at τ_int; there is no separate τ_ref).
+  - Exponential synapses, τ_s = 3 ms (E) and 6 ms (I) (Table 1), no delay. Added on branch
+    `gif-synapses` after the presets below were placed with delta synapses: fixed points are
+    unchanged, but the Hopf location and the cycles move, so the numbers below need redoing.
 - **Weight naming:** `w_XY` means **X onto Y**. `RDMWilsonCowan` and `SpinWilsonCowan` store
   `[[w_EE, w_IE], [w_EI, w_II]]` with rows as targets. Every weight in the scripts carries its
   arrow, e.g. `w_IE=-1200.0,  # I→E`.
 - **Units:** weights are in mV·ms and act on rates in 1/ms, so the stationary synaptic input
-  is S = Σ w·r + E. Delta synapses on a leaky membrane give w = τ_m·C·J.
+  is S = Σ w·r + E (z = r at a fixed point). Synapses of unit area on a leaky membrane give
+  w = τ_m·C·J.
   - 960 = 20 ms × 160 inputs × 0.3 mV, and 1200 = 20 × 40 × 1.5 mV. These per-synapse values
     were recalled from the paper, not checked against its table.
   - At the presets, the inputs land at 12–18 mV against θ = 15 mV.
