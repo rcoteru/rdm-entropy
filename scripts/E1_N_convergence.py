@@ -37,7 +37,8 @@ dt     = 0.1       # ms, shared by both models
 TOL    = 1e-2      # sets the mean field's Q and the spin EPR's lookahead
 T_EQUI, T_MEAS = 2000.0, 5000.0   # ms; T_MEAS long because the spin sigma is a plain average
                                   # with a partial-period phase error (~5 % at 2500 ms)
-N_BLOCKS  = 50     # blocks of T_MEAS for the error bar of the spin sigma and r_mean
+N_BLOCKS  = 50     # blocks of T_MEAS for the error bar of the spin sigma and r_mean; on a
+                   # cycle at most this many, each a whole number of mean-field periods
 MF_DEVICE = 'cpu'
 SM_DEVICE = 'cuda' if torch.cuda.is_available() else 'cpu'
 
@@ -113,11 +114,18 @@ def power_fit(x: list[float], y: torch.Tensor) -> tuple[float, float]:
 
 def spin_row(d: dict, period_mf: float) -> dict:
     """ Plain averages over the whole recording (a noisy trace has no cycles to align to), with
-    block errors; the period from the smoothed rate's crossings, hinted by the mean field's. """
+    block errors; the period from the smoothed rate's crossings, hinted by the mean field's.
+
+    On a cycle every block spans a whole number of mean-field periods: a block that does not
+    samples a different slice of the cycle each time, and the block spread then measures the
+    cycle's own swing rather than the noise. """
     r = d["m_tot"].double() / dt * 1e3
     s = d["sigma_tot"].double() / dt * 1e3
-    n = len(r) // N_BLOCKS * N_BLOCKS
-    blk = lambda x: float(x[:n].reshape(N_BLOCKS, -1).mean(1).std() / N_BLOCKS ** 0.5)
+    L = len(r) // N_BLOCKS
+    if period_mf == period_mf:
+        L = round(max(1, (len(r) * dt / N_BLOCKS) // period_mf) * period_mf / dt)
+    nb = len(r) // L
+    blk = lambda x: float(x[:nb * L].reshape(nb, L).mean(1).std() / nb ** 0.5)
     per = (an.noisy_cycles(r, dt, period_mf)[1] if period_mf == period_mf
            else float("nan"))
     return dict(r=float(r.mean()), r_se=blk(r), var=float(r.var()), period=per,
@@ -210,6 +218,6 @@ if run_plot:
     (FIG / "tables.txt").write_text(
         f"E1_N_convergence.py; {hazard}; dt {dt:g} ms; {IC} start; T_equi {T_EQUI:g} ms, "
         f"T_meas {T_MEAS:g} ms; N {NS}, seeds {SEEDS}; mean field over whole cycles "
-        f"(analysis.cycle_window), spins plain averages with {N_BLOCKS}-block errors, spin "
+        f"(analysis.cycle_window), spins plain averages with block errors (whole mean-field periods on a cycle), spin "
         f"period from analysis.noisy_cycles; z = (sigma - sigma_MF) / se\n\n"
         + "\n".join(lines) + "\n")
