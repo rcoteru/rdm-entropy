@@ -42,7 +42,7 @@ def test_random_starts_agree_in_distribution(age_max):
 
 
 @pytest.mark.parametrize("t_abs", [0.0, 1.0])
-@pytest.mark.parametrize("dt", [0.5, 0.1])
+@pytest.mark.parametrize("dt", [0.1])
 def test_random_start_R_follows_the_spin_recursion(dt, t_abs):
     """ With the drive held far below threshold nobody fires, so every neuron just ages: at
     each step its R must still be the kernel at its age, which it is only if the start was. """

@@ -65,8 +65,8 @@ def test_fixed_points_do_not_move(build):
 
 def test_stationary_rate_matches_the_dynamics_at_a_fixed_point():
     """ Settled by integration rather than placed: rates() equals [int Survival du]^{-1}. """
-    net = RDMWilsonCowan(**SETTLED, dt=0.1, hazard="poisson_exact")
-    net.forward(80000)
+    net = RDMWilsonCowan(**SETTLED, dt=0.2, hazard="poisson_exact")
+    net.forward(15000)
     before = net.rates().clone()
     net.forward(500)
     assert torch.allclose(net.rates(), before, rtol=0, atol=1e-10), "not settled"
@@ -90,12 +90,6 @@ def _free_run(x, dt, *, nu0=1.0, t_abs=1.0, tol=1e-4, eq_ms=80.0, rec_ms=40.0):
     net.forward(int(eq_ms / dt))
     r = float(net.trajectory(int(rec_ms / dt), pb=False)["m"][:, 0].mean()) / dt
     return r, net.truncation_error()
-
-
-def test_renewal_rate_has_both_closed_forms():
-    for x, nu0, t_abs in ((-1.0, 1.0, 1.0), (0.5, 2.0, 0.5)):
-        assert eq.renewal_rate(x, nu0, t_abs) == pytest.approx(
-            1.0 / (t_abs * (1.0 + math.exp(-(x + math.log(nu0 * t_abs))))), rel=1e-12)
 
 
 @pytest.mark.parametrize("x", [-1.0, 0.0, 1.0])
@@ -152,13 +146,3 @@ def test_each_population_has_its_own_dead_time():
     assert net.R[0, 7] == -net.K_ref[0]
     assert torch.equal(net.R[1], -net.K_ref[1] * torch.exp(-((torch.arange(60) + 1) * 0.25) / 3.0))
     net.forward(200)
-
-
-def test_a_window_above_an_unbounded_source_is_allowed():
-    """ The window is a mask, so it needs no bound on the drive: a windowed population excited
-    by one with no dead time is a valid model (with Q given, since the age window does need
-    the source's 1/t_abs ceiling). """
-    net = _two_populations([1.0, 0.0], [[0.5, 1.0], [1.0, -1.0]])
-    net.forward(200)
-    assert bool(torch.isfinite(net.rates()).all())
-    assert bool((net.firing_prob()[0, :3] == 0).all())

@@ -118,8 +118,6 @@ def test_attractor_classes():
                      _rates(20.0 + 300.0 * s.clamp(min=0) ** 8),          # burst
                      _rates(20.0 + 10.0 * torch.exp(-t / 300.0) * s)])    # settling
     assert stab.classify_attractor(r, ceiling=250.0) == ["async", "cycle", "burst", "settling"]
-    diff = stab.compare_starts(r, r[[0, 1, 1, 3]], ceiling=250.0)
-    assert diff.tolist() == [False, False, True, False]
 
 
 def test_resolve_settling():

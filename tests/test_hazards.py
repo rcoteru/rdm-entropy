@@ -18,15 +18,6 @@ def test_hazards_are_probabilities(name):
     assert bool(((phi >= 0) & (phi <= 1)).all())
 
 
-@pytest.mark.parametrize("name", ALL)
-def test_hazard_derivatives_match_autograd(name):
-    beta, nu0, dt = 30.0, 1.0, 0.1
-    h = torch.linspace(-2.0, 2.0, 101, requires_grad=True)
-    hz = hzd.HAZARDS[name]
-    auto = torch.autograd.grad(hz.phi(h, beta, nu0, dt).sum(), h)[0]
-    assert torch.allclose(hz.dphi(h.detach(), beta, nu0, dt), auto, rtol=0, atol=1e-11)
-
-
 @pytest.mark.parametrize("name", ROUTE_B)
 def test_the_rate_is_the_exponential_tilt_of_the_reference(name):
     beta, nu0 = 2.0, 1.3
@@ -72,5 +63,3 @@ def test_bernoulli_at_the_unit_step_is_the_sigmoid():
     for nu0, dt in ((1.0, 1.0), (2.0, 0.5), (4.0, 0.25)):
         sig = torch.sigmoid(beta * h)
         assert torch.equal(hz.phi(h.clone(), beta, nu0, dt), sig)
-        assert torch.allclose(hz.dphi(h.clone(), beta, nu0, dt), beta * sig * (1 - sig),
-                              rtol=0, atol=1e-15)

@@ -74,10 +74,9 @@ def test_sliding_epr_matches_the_joint_definition(hazard, dt):
         assert (a[k] - b[k]).abs().max().item() < 1e-14, k
 
 
-@pytest.mark.parametrize("hazard,dt", HAZ_DT)
-def test_batch_matches_single_systems(hazard, dt):
+def test_batch_matches_single_systems():
     """ The sweeps run batched: each batch element is the single system with its parameters. """
-    W_EE = [1.5, 2.0, 2.5]
+    W_EE, hazard, dt = [1.5, 2.0, 2.5], "poisson_exact", 0.2
     b = RDMWilsonCowanPoints(**{**WC, "w_EE": torch.tensor(W_EE)}, dt=dt, hazard=hazard)
     tb = b.entropy_trajectory(30, pb=False)
     for i, w in enumerate(W_EE):

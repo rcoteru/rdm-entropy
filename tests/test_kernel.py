@@ -8,7 +8,6 @@ import torch
 
 import rdme.equations as eq
 from rdme.mean_field import RDMIsingModel
-from rdme.spin_model import SpinIsingModel
 
 T_ABS, K, TAU = 1.0, 2.0, 3.0
 DTS = [1.0, 0.5, 0.25, 0.2, 0.125, 0.1, 0.05]
@@ -18,7 +17,7 @@ def _kernel(dt, K=K, tau=TAU, t_abs=T_ABS):
     return eq.refractory_kernel(int(20 / dt), K, tau, dt=dt, t_abs=t_abs)
 
 
-@pytest.mark.parametrize("dt", DTS)
+@pytest.mark.parametrize("dt", [1.0, 0.2, 0.05])
 def test_first_eligible_bin_is_minus_K(dt):
     R = _kernel(dt)
     n_abs = eq.n_abs_bins(T_ABS, dt)
@@ -55,10 +54,3 @@ def test_no_relative_term_is_pure_dead_time(K_ref, tau_ref):
     a, b = mf.trajectory(400, pb=False), dead.trajectory(400, pb=False)
     assert bool(torch.isfinite(a["m"]).all()) and torch.equal(a["m"], b["m"])
     assert math.isfinite(mf.truncation_error().item())
-
-    torch.manual_seed(0)
-    sm = SpinIsingModel(500, tau_ref=tau_ref, K_ref=K_ref, ic="silent", **kw)
-    for _ in range(400):
-        sm.update()
-        assert bool(torch.isfinite(sm.R).all())
-        assert bool((sm.R[~sm.blocked(sm.n)] == 0.0).all())

@@ -149,7 +149,7 @@ per question. The stationary closed forms and the overlap map F are in `rdme.equ
 | growth rate where ARPACK fails | `RDMNetwork.leading_growth(m)` / `stability.leading_growth`, power iteration, one system or a batch | GPU for batches |
 | bifurcations along a cut | `scan_cut` (batched fixed points + growth rates) and `find_bifurcations` (Hopf, period-doubling and branch points bisected with ARPACK; saddle-nodes on the count) | GPU, then CPU |
 | branch diagram, M = 1 | `branch_scan` | CPU |
-| which attractor a run reaches | `classify_attractor`, `compare_starts` on batched runs | GPU (the runs) |
+| which attractor a run reaches | `classify_attractor` on batched runs | GPU (the runs) |
 | full spectrum | `jacobian_eigvals`: the dense oracle, for tests only | CPU |
 
 **Devices** (measured on an RTX 4070 SUPER, E–I state D ≈ 8900):

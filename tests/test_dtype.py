@@ -12,8 +12,7 @@ from rdme.spin_model import SpinIsingModel
 def _run(global_dtype):
     torch.set_default_dtype(global_dtype)    # the autouse fixture restores float64
     wc = RDMWilsonCowan(**WC, dt=0.2, hazard="poisson_exact")
-    out = {"roots": wc.fixed_points(),
-           "tangent": wc.init_tangent(2, generator=torch.Generator().manual_seed(0))}
+    out = {"roots": wc.fixed_points()}
     out |= {f"wc.{k}": v for k, v in wc.entropy_trajectory(30, pb=False).items()}
     pts = RDMWilsonCowanPoints(**{**WC, "w_EE": [1.5, 2.5]}, dt=0.2, hazard="poisson_exact")
     out["points.m"] = pts.trajectory(30)["m"]

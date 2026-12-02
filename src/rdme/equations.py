@@ -3,7 +3,7 @@ read off it, as pure functions.
 
 The base layer of the package. Nothing here knows which per-bin kernel is in use -- the hazard
 arrives as an argument (fprobs, or a Hazard callable) or not at all -- and nothing here imports
-the rest of the package: stability, lyapunov and epr build on this module, never the other
+the rest of the package: stability and epr build on this module, never the other
 way round.
 
 The per-step updates act on the age axis, (..., Q), and treat everything before it as
@@ -450,8 +450,7 @@ def field(S: torch.Tensor, R: torch.Tensor, theta: torch.Tensor) -> torch.Tensor
 
 def per_population(fn: Callable[..., torch.Tensor], h: torch.Tensor,
                    beta: torch.Tensor, nu0: float, dt: float) -> torch.Tensor:
-    """ A hazard function -- Hazard.phi (per-bin firing probability), .dphi (its h-derivative)
-    or .rate (the rate it represents, 1/ms) -- applied to every population's field (..., M, Q)
+    """ A hazard function -- Hazard.phi (per-bin firing probability) or .rate (the rate it represents, 1/ms) -- applied to every population's field (..., M, Q)
     with that population's gain. """
     return fn(h, beta[..., None], nu0, dt)
 

@@ -15,8 +15,8 @@ Each section answers one question:
                           for the saddle-nodes (bisected on the count) and the crossings of the
                           unit circle -- Hopf, period-doubling, branch point -- (bisected with
                           ARPACK).
-  Attractors              what does a run actually reach? classify_attractor and
-                          compare_starts, on trajectories from batched runs; resolve_settling
+  Attractors              what does a run actually reach? classify_attractor,
+                          on trajectories from batched runs; resolve_settling
                           for the runs too slow near a bifurcation to have got there. Not a bifurcation
                           question: a cycle growing into bursts, or one coexisting with a
                           stable fixed point, is invisible to the fixed points.
@@ -673,17 +673,3 @@ def resolve_settling(classes: Sequence[str], stable: torch.Tensor,
             c = "cycle"
         out.append(c)
     return out
-
-
-def compare_starts(r_a: torch.Tensor, r_b: torch.Tensor, ceiling: float,
-                   rel_tol: float = 0.05, **kw) -> torch.Tensor:
-    """ True per system where two runs of it, r_a and r_b (*b, T, M) Hz from different starts,
-    reached different attractors: different classify_attractor classes, or mean rates of some
-    population apart by more than rel_tol. A sign of bistability; only as good as the two
-    starts. """
-    ca = classify_attractor(r_a, ceiling, **kw)
-    cb = classify_attractor(r_b, ceiling, **kw)
-    ma, mb = r_a.mean(-2), r_b.mean(-2)                                   # (*b, M)
-    far = ((ma - mb).abs() > rel_tol * ma.abs() + 1e-2).any(-1).reshape(-1)
-    same = torch.tensor([x == y for x, y in zip(ca, cb)])
-    return (far | ~same).reshape(r_a.shape[:-2])

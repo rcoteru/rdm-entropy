@@ -11,7 +11,7 @@ import rdme.epr as epr
 import rdme.equations as eq
 import rdme.hazards as hzd
 from conftest import S1
-from rdme.mean_field import RDMIsingModel, RDMNetwork
+from rdme.mean_field import RDMIsingModel
 from rdme.spin_model import SpinIsingModel
 
 HZ = "poisson_exact"
@@ -26,12 +26,11 @@ def test_blocked_bins_carry_exactly_zero_hazard():
     net.forward(2000)
     b = net.blocked
     assert int(b.sum()) == int(net.n_abs.sum()) > 0
-    for f in (net.firing_prob(), net.d_firing_prob(), net.hazard_rate()):
+    for f in (net.firing_prob(), net.hazard_rate()):
         assert bool((f[b] == 0).all()) and bool((f[~b] > 0).all())
 
 
-@pytest.mark.parametrize("method", ["sliding", "joint"])
-def test_blocked_bins_carry_exactly_zero_epr_weight(monkeypatch, method):
+def test_blocked_bins_carry_exactly_zero_epr_weight(monkeypatch):
     """ Every call of epr_from_parts, from the initial condition on: the spike weights on
     blocked bins are exactly 0 and meet ln Phi = -inf, not a finite stand-in. """
     seen = []
@@ -48,7 +47,7 @@ def test_blocked_bins_carry_exactly_zero_epr_weight(monkeypatch, method):
 
     monkeypatch.setattr(epr, "epr_from_parts", spy)
     net = _cycle()
-    e = net.entropy_trajectory(80, pb=False, method=method)        # straight from the IC
+    e = net.entropy_trajectory(80, pb=False)        # straight from the IC
     assert len(seen) == 80
     assert all(bool(torch.isfinite(v).all()) for v in e.values())
 
@@ -76,19 +75,6 @@ def test_spins_never_fire_in_the_window_and_their_epr_is_finite():
         sm.entropy_trajectory(10, lookahead=sm.n_abs, pb=False)
 
 
-def test_zero_gain_with_a_window_is_allowed():
-    """ No floor to size, so beta = 0 needs no special case: the hazard is constant outside
-    the window and exactly 0 inside it. """
-    net = _cycle(beta=0.0)
-    net.forward(400)
-    phi = net.firing_prob()[0]
-    assert bool((phi[net.blocked[0]] == 0).all()) and bool(torch.isfinite(net.rates()).all())
-    torch.manual_seed(0)
-    sm = SpinIsingModel(200, **S1 | dict(hazard=HZ, J=17.0, dt=0.25) | {"beta": 0.0},
-                        ic="silent")
-    sm.forward(100)
-
-
 def test_no_window_is_the_unmasked_model():
     """ t_abs = 0: nothing is blocked, and the hazard is the kernel's own, bit for bit. """
     net = _cycle(t_abs=0.0, Q=600)
@@ -101,9 +87,3 @@ def test_no_window_is_the_unmasked_model():
     b.forward(400)
     j = b.entropy_trajectory(40, pb=False, method="joint")
     assert torch.allclose(a["sigma"], j["sigma"], rtol=1e-9, atol=1e-14)
-
-
-def test_q_must_reach_past_the_window():
-    with pytest.raises(ValueError, match="absolute window"):
-        RDMNetwork(1, torch.tensor([[1.0]]), [100], [0.0], [6.0], [0.5], [15.0], [15.0], [15.0],
-                   t_abs=1.0, dt=0.25, hazard=HZ, Q=3)

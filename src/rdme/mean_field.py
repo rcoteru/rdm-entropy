@@ -1,7 +1,7 @@
 """ The RDM driver: one class for one system and for a batch of them.
 
 RDMNetwork holds state, parameters and the EPR observer's feed, and orchestrates; it writes no
-equation of its own -- those are rdme.equations, rdme.epr, rdme.stability and rdme.lyapunov,
+equation of its own -- those are rdme.equations, rdme.epr and rdme.stability,
 all pure functions on tensors with arbitrary leading axes. Batching is the SHAPE of what the
 driver holds: w is (M, M) for one system and (B, M, M) for a batch of B, every per-population
 parameter (M,) or (B, M), and every age-resolved tensor (M, Q) or (B, M, Q) -- one age grid Q
@@ -24,7 +24,6 @@ import tqdm
 
 import rdme.equations as eq
 import rdme.hazards as hzd
-import rdme.lyapunov as lyap
 import rdme.stability as stab
 from rdme import epr
 
@@ -281,14 +280,6 @@ class RDMNetwork:
             return x
         return unflatten_batch(x, self.grid_shape)
 
-    @property
-    def is_flow(self) -> bool:
-        """ True when this model is a sampled FLOW rather than a genuine map: the caller's half
-        of lyapunov.classify_spectrum. Under route B every model is a flow, with the single
-        exception of the legacy discrete model -- "bernoulli" exactly at nu0*dt = 1, where the
-        per-bin kernel is the sigmoid and the update is a map in its own right. """
-        return not (self.hazard == "bernoulli" and abs(self.nu0 * self.dt - 1.0) <= 1e-12)
-
     # Observables
     # ~~~~~~~~~~~
 
@@ -363,13 +354,8 @@ class RDMNetwork:
         """ Per-bin hazard Phi, (*b, M, Q). """
         return self._per_age(hzd.HAZARDS[self.hazard].phi, self.field())
 
-    @torch.inference_mode()
-    def d_firing_prob(self) -> torch.Tensor:
-        """ dPhi/dh at the current state, (*b, M, Q). Needed by the tangent map. """
-        return self._per_age(hzd.HAZARDS[self.hazard].dphi, self.field())
-
     def _per_age(self, fn: Callable[..., torch.Tensor], h: torch.Tensor) -> torch.Tensor:
-        """ A hazard function (phi, dphi or rate) on the field (*b, M, Q), exactly 0 on the
+        """ A hazard function (phi or rate) on the field (*b, M, Q), exactly 0 on the
         blocked bins of the absolute window. """
         return eq.per_population(fn, h, self.beta, self.nu0, self.dt).masked_fill(self.blocked,
                                                                                   0.0)
@@ -492,12 +478,12 @@ class RDMNetwork:
         converged = torch.isfinite(res) & (res < (res_tol if res_tol is not None else 1e3 * tol))
         return m.reshape(lead + (K, self.M)), converged.reshape(lead + (K,))
 
-    # State vector, for the Jacobian and the tangent dynamics
+    # State vector, for the Jacobian
     # ~~~~~~~~~~~~
 
     def flatten_state(self, p: torch.Tensor, S: torch.Tensor) -> torch.Tensor:
         """ Stack (p, S), each (*b, M, Q), into one flat vector along the last axis,
-        interleaved as [p_0, S_0, p_1, S_1, ...] -- lyapunov's basis convention. """
+        interleaved as [p_0, S_0, p_1, S_1, ...]. """
         return torch.stack([p, S], dim=-2).flatten(-3)
 
     def unflatten_state(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -531,56 +517,22 @@ class RDMNetwork:
         return stab.leading_growth(self.state_map, self.flatten_state(*self.fp_state(m)),
                                    self.dt, t_ms, **kwargs)
 
-    # Tangent dynamics (Lyapunov exponents)
-    # ~~~~~~~~~~~~
-
-    def init_tangent(self, k: int,
-                     generator: torch.Generator | None = None,
-                     ) -> torch.Tensor:      # (*b, k, M*2*Q)
-        """ A random orthonormal, sum-zero tangent basis for every system. """
-        return lyap.init_tangent(self.M, self.Q, k, prefix=self.batch_shape,
-                                 device=self.device, dtype=self.dtype, generator=generator)
-
-    @torch.no_grad()
-    def step_tangent(self, V: torch.Tensor) -> None:
-        """ Advance the state and a tangent basis together by one step, both in place.
-
-        One call, because the tangent is the linearization at the current state and the two
-        must share one hazard evaluation. no_grad rather than inference_mode because the
-        Lyapunov orthonormalizer updates the basis in place, which inference tensors forbid
-        outside inference mode. """
-        I      = self.total_input()
-        fprobs = self.firing_prob()
-        dphi   = self.d_firing_prob()
-        V.copy_(lyap.tangent_step(V, self.p, fprobs, dphi, self.w, self.alpha_int, self.blocked,
-                                   self.dt))
-        self._advance_from(I, fprobs)
-
     # Dynamics
     # ~~~~~~~~
 
     @torch.inference_mode()
-    def _advance_from(self, I: torch.Tensor, fprobs: torch.Tensor) -> None:
-        """ Advance (m, p, S) one step given the input and hazards of the CURRENT state.
-
-        Split out so step_tangent can reuse the same I and fprobs for state and tangent: this
-        replaces the state, so a second evaluation afterwards would linearize about a state
-        that had already moved.
+    def update(self) -> None:
+        """ One step along the characteristics: age and time advance together by dt.
 
         One system checks its age normalization every step (a NaN guard, in effect: the update
         keeps the mass at 1 by construction); a batch does not, as before the merge, since on
         a GPU the check is a host sync per step. """
+        I      = self.total_input()     # from the OLD rates
+        fprobs = self.firing_prob()     # from the OLD S/R
         self.m, self.p, self.S = eq.advance(self.p, self.S, I, fprobs, self.alpha_int,
                                             self.blocked)
         if self.B is None:
             eq.check_age_normalization(self.p)
-
-    @torch.inference_mode()
-    def update(self) -> None:
-        """ One step along the characteristics: age and time advance together by dt. """
-        I      = self.total_input()     # from the OLD rates
-        fprobs = self.firing_prob()     # from the OLD S/R
-        self._advance_from(I, fprobs)
 
     @torch.inference_mode()
     def forward(self, T: int, pb: bool = False) -> None:

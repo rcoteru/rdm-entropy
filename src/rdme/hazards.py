@@ -94,16 +94,6 @@ def bernoulli_hazard(h, beta, nu0, dt, inplace: bool = False):
     return (nu0 * dt) * torch.sigmoid(beta * h)
 
 
-def d_bernoulli_hazard(h, beta, nu0, dt, inplace: bool = False):
-    """ dPhi/dh = nu0*dt * beta*sigma*(1 - sigma): the synchronous derivative, thinned. """
-    if inplace:
-        sig = h.mul_(beta).sigmoid_()
-        comp = 1.0 - sig
-        return sig.mul_((nu0 * dt) * beta).mul_(comp)
-    sig = torch.sigmoid(beta * h)
-    return (nu0 * dt) * beta * sig * (1.0 - sig)
-
-
 def bernoulli_rate(h, beta, nu0, dt, inplace: bool = False):
     """ nu0*sigma(beta*h), bounded by nu0: at most one spike per update interval on average,
     which is exactly the assumption the synchronous model rests on. """
@@ -183,20 +173,6 @@ def poisson_hazard(h, beta, nu0, dt, inplace: bool = False):
     if inplace:
         return h.mul_(beta).add_(_poisson_logit(nu0, dt)).sigmoid_()
     return torch.sigmoid(beta * h + _poisson_logit(nu0, dt))
-
-
-def d_poisson_hazard(h, beta, nu0, dt, inplace: bool = False):
-    """ dPhi/dh = beta*Phi*(1 - Phi): the logistic derivative at the shifted field.
-
-    Written in d_bernoulli_hazard's order -- the gain folded in first, then the complement --
-    so that the two forms are the same arithmetic in the same order wherever they are
-    compared. """
-    if inplace:
-        sig = h.mul_(beta).add_(_poisson_logit(nu0, dt)).sigmoid_()
-        comp = 1.0 - sig
-        return sig.mul_(beta).mul_(comp)
-    sig = torch.sigmoid(beta * h + _poisson_logit(nu0, dt))
-    return beta * sig * (1.0 - sig)
 
 
 def poisson_rate(h, beta, nu0, dt, inplace: bool = False):
@@ -296,21 +272,6 @@ def poisson_exact_hazard(h, beta, nu0, dt, inplace: bool = False):
     return -torch.expm1(-_poisson_exact_y(h, beta, nu0, dt))
 
 
-def d_poisson_exact_hazard(h, beta, nu0, dt, inplace: bool = False):
-    """ dPhi/dh = (1 - Phi) * beta * y, with y = lambda*dt.
-
-    Through y rather than re-forming nu0*dt*beta*e^x: it is the same product with one rounding
-    fewer, and (1 - Phi) is built from the expm1 that produced Phi rather than from Phi itself,
-    so a saturated hazard gives exactly zero. """
-    if inplace:
-        y = _poisson_exact_y(h, beta, nu0, dt, inplace=True)
-        comp = y.neg().expm1_().add_(1.0)
-        return comp.mul_(beta).mul_(y)
-    y = _poisson_exact_y(h, beta, nu0, dt)
-    comp = 1.0 + torch.expm1(-y)
-    return comp * beta * y
-
-
 def poisson_exact_logphi(h, beta, nu0, dt, inplace: bool = False):
     """ ln Phi = ln(-expm1(-y)). Through expm1 so a rarely-firing neuron, where Phi ~ lambda*dt,
     keeps full precision rather than bottoming out in 1 - (1 - x). The clamp is for y
@@ -336,28 +297,24 @@ def poisson_exact_log1m_phi(h, beta, nu0, dt, inplace: bool = False):
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 class Hazard(NamedTuple):
-    """ A per-bin kernel, its field-derivative, the rate it represents, and the two branches
-    of its log-probability.
+    """ A per-bin kernel, the rate it represents, and the two branches of its log-probability.
 
-    dphi is carried because the tangent dynamics needs dPhi/dh and it is not recoverable from
-    Phi alone; rate because the models differ in the limit precisely through it, so comparing
+    rate is carried because the models differ in the limit precisely through it, so comparing
     rates is comparing models while comparing Phi is comparing models-and-resolutions. There
     are TWO distinct rate functions here, bernoulli's and poisson's; poisson_exact shares
     poisson's, which is exactly how one reads off that the two are one model.
 
-    logphi/log1m_phi are carried for the same reason as dphi: ln Phi and ln(1 - Phi) each have
-    a closed form that stays exact where Phi itself has lost its digits -- at strong drive
+    logphi/log1m_phi are carried because ln Phi and ln(1 - Phi) each have a closed form that stays exact where Phi itself has lost its digits -- at strong drive
     poisson_exact rounds to one in float32, and ln(1 - Phi) computed from it is -inf, while the
     direct form -lambda*dt is perfectly finite. The spin EPR estimator reads single spikes
     rather than an age distribution, so it pays that cost per neuron and needs the exact
     branches.
 
     step_cap is the largest dt the kernel's ARITHMETIC admits at a given nu0, or None when
-    nothing caps it. It is not an accuracy criterion: see step_error. All five callables take
+    nothing caps it. It is not an accuracy criterion: see step_error. All four callables take
     the same trailing `inplace` flag; see the note above the kernels. """
 
     phi:  Callable[..., torch.Tensor]
-    dphi: Callable[..., torch.Tensor]
     rate: Callable[..., torch.Tensor]
     logphi:     Callable[..., torch.Tensor]
     log1m_phi:  Callable[..., torch.Tensor]
@@ -403,11 +360,11 @@ def _cap_none(nu0: float) -> None:       return None
 
 
 HAZARDS: dict[str, Hazard] = {
-    "bernoulli":     Hazard(bernoulli_hazard, d_bernoulli_hazard, bernoulli_rate,
+    "bernoulli":     Hazard(bernoulli_hazard, bernoulli_rate,
                             bernoulli_logphi, bernoulli_log1m_phi, _cap_bernoulli),
-    "poisson":       Hazard(poisson_hazard, d_poisson_hazard, poisson_rate,
+    "poisson":       Hazard(poisson_hazard, poisson_rate,
                             poisson_logphi, poisson_log1m_phi, _cap_poisson),
-    "poisson_exact": Hazard(poisson_exact_hazard, d_poisson_exact_hazard, poisson_exact_rate,
+    "poisson_exact": Hazard(poisson_exact_hazard, poisson_exact_rate,
                             poisson_exact_logphi, poisson_exact_log1m_phi, _cap_none),
 }
 

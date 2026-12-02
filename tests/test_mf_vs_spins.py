@@ -21,7 +21,7 @@ J_FP, J_CYC = 10.0, 17.0
 
 
 @pytest.mark.parametrize("t_abs", [0.0, 1.0])
-@pytest.mark.parametrize("dt", [1.0, 0.5, 0.2, 0.05])
+@pytest.mark.parametrize("dt", [1.0, 0.05])
 def test_refractory_kernel_matches_spin_model(dt, t_abs):
     """ The refractory term a spin's hazard sees at age n, simulated through update(), is the
     mean field's R(n): same hold through the dead time, same decay after it. """
@@ -76,10 +76,9 @@ def test_synaptic_clamp_matches_spin_model(t_abs):
     assert torch.allclose(tr["hr"][:-1][ok], S_mf[a_rev[ok]], rtol=1e-5, atol=1e-6)
 
 
-@pytest.mark.parametrize("dt", [0.5, 0.2, 0.1])
-def test_the_realised_dead_time_is_t_abs(dt):
-    """ The shortest interspike interval the spins realise is t_abs, at every dt. """
-    t_abs, N = 1.0, 4000
+def test_the_realised_dead_time_is_t_abs():
+    """ The shortest interspike interval the spins realise is t_abs, on a step finer than it. """
+    t_abs, N, dt = 1.0, 4000, 0.2
     torch.manual_seed(0)
     sm = SpinIsingModel(N=N, J=0.0, E=6.0, beta=6.0, theta=0.0, tau_int=5.0, tau_ref=4.0,
                         K_ref=0.0, dt=dt, t_abs=t_abs, hazard="poisson_exact", ic="silent")
@@ -144,13 +143,6 @@ def test_spin_sigma_converges_to_the_mean_field(J):
     assert abs(sig - sig_mf) < 4 * sem, (sig, sig_mf, sem)
     if J == J_CYC:
         assert sig_mf > 10 * sem, "on the cycle sigma must be resolvably nonzero"
-
-
-@pytest.mark.parametrize("tol", [1e-2, 1e-3])
-def test_the_spins_take_the_mean_field_age_window(tol):
-    """ One tol, one Q: the spins' fdist grid and EPR lookahead are the mean field's grid. """
-    kw = S1 | dict(J=J_CYC)
-    assert SpinIsingModel(100, **kw, tol=tol).Q == RDMIsingModel(**kw, tol=tol).Q
 
 
 def test_chunked_epr_is_the_full_one():

@@ -55,7 +55,7 @@ MAPS = {
                         "EI-onset": (875.0, 960.0), "EI-fig5": (960.0, 960.0)},
                cut=(960.0, 700.0, 1100.0)),
 }
-SYSTEM = "EI"    # "E1" | "EI"
+SYSTEM = "E1"    # "E1" | "EI"
 
 hazard  = "poisson_exact"
 nu0, t_abs = 0.01, 4.0

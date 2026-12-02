@@ -28,6 +28,12 @@ module-name = "rdme"
 testpaths = ["tests"]
 markers = ["slow: convergence studies and large-N spin runs; deselected by default"]
 addopts = "-m 'not slow'"
+# torch internals, not ours: functorch's jvp decompositions use torch.jit.script (deprecated on
+# Python 3.14), and torch.func.linearize's constant folding trips an fx warning
+filterwarnings = [
+    "ignore:`torch.jit.script` is not supported in Python 3.14:FutureWarning",
+    "ignore:Attempted to insert a get_attr Node:UserWarning",
+]
 
 [tool.ruff]
 src = ["src", "tests"]

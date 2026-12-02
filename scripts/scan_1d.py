@@ -58,7 +58,7 @@ CUTS = {
                presets={"EI-burst": 800.0, "EI-cycle": 865.0, "EI-onset": 875.0,
                         "EI-fig5": 960.0}),
 }
-SYSTEM = "E1"    # "E1" | "EI"
+SYSTEM = "EI"    # "E1" | "EI"
 
 hazard  = "poisson_exact"
 nu0, t_abs = 0.01, 4.0

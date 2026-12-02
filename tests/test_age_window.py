@@ -11,11 +11,10 @@ from rdme.mean_field import RDMIsingModel
 
 TOL = 1e-2
 
-# (hazard, dt, J, beta) on S1: a healthy cycle under each kernel, the bursting corner of the
-# (beta, J) map (CV ~ 10), and a near-silent fixed point, where the boundary bin holds almost
-# all the mass and the bound is tight.
-CASES = [("poisson_exact", 0.5, 17.0, 6.0), ("poisson", 0.25, 17.0, 6.0),
-         ("bernoulli", 0.5, 17.0, 6.0), ("poisson_exact", 0.5, 60.0, 15.25),
+# (hazard, dt, J, beta) on S1: a healthy cycle, the bursting corner of the (beta, J) map
+# (CV ~ 10), and a near-silent fixed point, where the boundary bin holds almost all the mass
+# and the bound is tight. The window is sized from the field, not the kernel, so one kernel.
+CASES = [("poisson_exact", 0.5, 17.0, 6.0), ("poisson_exact", 0.5, 60.0, 15.25),
          ("poisson_exact", 0.5, 10.0, 20.0)]
 
 
