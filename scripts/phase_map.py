@@ -74,12 +74,14 @@ DEVICE  = "cuda" if torch.cuda.is_available() else "cpu"
 
 run_sim   = True
 run_plot  = True
+show      = False   # open the figures at the end; they are saved either way
 overwrite = False   # the hash covers every parameter, so this is only for a change to the CODE
 
 
 # ── Paths, dicts & switches ──────────────────────────────────────────────────
 
 ROOT = Path(__file__).parents[1]
+FIG  = Path(__file__).parent / "figures" / Path(__file__).stem / SYSTEM
 
 
 def grid(name: str) -> tuple[torch.Tensor, torch.Tensor]:
@@ -217,4 +219,6 @@ if run_plot:
         ax.set_ylabel(c["y"][1])
     fig.tight_layout()
 
-    rp.show()
+    rp.save({"phase_map": fig}, dir=FIG, stamp=False)
+    if show:
+        plt.show()

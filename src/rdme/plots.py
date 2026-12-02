@@ -658,9 +658,12 @@ def save(figs: Mapping[str, Figure] | Sequence[Figure] | Figure | None = None,
          dir: str | Path | None = None,
          ext: str = FIG_EXT,
          dpi: float | None = None,
+         stamp: bool = True,
          verbose: bool = True,
          **kw) -> list[Path]:
-    """ Save figures to `<figure_dir()>/<date>_<script>_<slug>.<ext>` and return the paths.
+    """ Save figures to `<figure_dir()>/<date>_<script>_<slug>.<ext>` and return the paths;
+    with stamp=False to `<figure_dir()>/<slug>.<ext>`, for a script that gives its figures a
+    folder of their own.
 
     `figs` maps slug to figure, or is a figure or a list of them whose slugs are taken from
     `_auto_slug`; leaving it out saves every open figure, which is what a script that draws
@@ -685,7 +688,7 @@ def save(figs: Mapping[str, Figure] | Sequence[Figure] | Figure | None = None,
         seen[slug] = seen.get(slug, 0) + 1
         if seen[slug] > 1:
             slug = f"{slug}-{seen[slug]}"
-        path = out / f"{date}_{script}_{slug}.{ext}"
+        path = out / (f"{date}_{script}_{slug}.{ext}" if stamp else f"{slug}.{ext}")
         fig.savefig(path, dpi=dpi, **kw)
         paths.append(path)
 

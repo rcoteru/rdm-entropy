@@ -139,6 +139,7 @@ STORE_SPIKES = False   # keep the spin raster of the recording, for the spin ISI
 
 run_sim   = True
 run_plot  = True
+show      = False   # open the figures at the end; they are saved either way
 overwrite = False   # the hash covers every parameter,
                     # so this is only for a change to the CODE
 
@@ -146,6 +147,7 @@ overwrite = False   # the hash covers every parameter,
 # ── Paths, dicts & switches ──────────────────────────────────────────────────
 
 SYS    = SYSTEMS[SYSTEM]
+FIG    = Path(__file__).parent / "figures" / Path(__file__).stem / NAME
 POINT  = SYS["points"][NAME]
 POPS   = SYS["pops"]
 M      = len(POPS)
@@ -297,24 +299,26 @@ if run_plot:
             print(f"  {rates} Hz   μ {u:+.6f} /ms  f {abs(w) / (2 * math.pi) * 1e3:7.3f} Hz  "
                   f"({'stable' if u < 0 else 'unstable'})")
 
+    figs = {}
     if True:  # cycle, last stretch, sigma against r, age distributions
         hz = lambda x: x.double() / dt * 1e3
         fps = [(hz(r), bool(u < 0)) for r, u in zip(d["roots"], d["mu"])]
         if M == 1:
-            rp.mf_vs_sm(r_mf, s_mf, r_sm, s_sm, d["p_mf"], d["p_sm"], dt, pops=POPS,
-                        fixed_points=fps, title=TITLE)
+            figs |= rp.mf_vs_sm(r_mf, s_mf, r_sm, s_sm, d["p_mf"], d["p_sm"], dt, pops=POPS,
+                                fixed_points=fps, title=TITLE)
         else:
             # E and I overlaid, the aggregate (E_ratio-weighted, as m_tot) in its own column
             e = SYS["extra"]["E_ratio"]
             w = torch.tensor([e, 1 - e], dtype=torch.float64)
             tot = lambda x, x_tot: torch.cat([x, hz(x_tot)[:, None]], 1)
             ages = lambda p: torch.cat([p.double(), (w @ p.double())[None]])
-            rp.mf_vs_sm(tot(r_mf, mf_traj2["m_tot"]), tot(s_mf, mf_traj2["sigma_tot"]),
-                        tot(r_sm, sm_traj2["m_tot"]), tot(s_sm, sm_traj2["sigma_tot"]),
-                        ages(d["p_mf"]), ages(d["p_sm"]), dt, pops=POPS + ("tot",),
-                        panels=(POPS, ("tot",)),
-                        fixed_points=[(torch.cat([r, (w @ r)[None]]), s) for r, s in fps],
-                        title=TITLE)
+            figs |= rp.mf_vs_sm(tot(r_mf, mf_traj2["m_tot"]), tot(s_mf, mf_traj2["sigma_tot"]),
+                                tot(r_sm, sm_traj2["m_tot"]), tot(s_sm, sm_traj2["sigma_tot"]),
+                                ages(d["p_mf"]), ages(d["p_sm"]), dt, pops=POPS + ("tot",),
+                                panels=(POPS, ("tot",)),
+                                fixed_points=[(torch.cat([r, (w @ r)[None]]), s)
+                                              for r, s in fps],
+                                title=TITLE)
 
     if M == 2:  # attractor in the (r_E, r_I) plane, with the mean field's fixed points
         fig, ax = plt.subplots(figsize=(7, 6))
@@ -334,5 +338,8 @@ if run_plot:
         ax.grid(alpha=0.3)
         ax.legend(fontsize=8)
         fig.tight_layout()
+        figs["attractor"] = fig
 
-    rp.show()
+    rp.save(figs, dir=FIG, stamp=False)
+    if show:
+        plt.show()
