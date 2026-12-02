@@ -1,7 +1,7 @@
 """ Mean-field 1-D scans across the oscillatory transition, one cut per system: the E1 single
 excitatory population along J at E = 15 mV, and the E-I network along w(E→I) through Schwalger
 2017 Fig. 5. Mean field only (the spins were checked against it at the presets, see
-mf_vs_sm.py).
+standalone.py).
 
 Per value of the cut, at one dt (exploration, not a converged number: no dt check): the rate
 (mean, and its range over the cycle) and the entropy production per population and for the
@@ -30,7 +30,7 @@ from rdme.mean_field import RDMIsingModelBatch, RDMWilsonCowanBatch
 # ── Parameters ────────────────────────────────────────────────────────────────
 
 # Schwalger, Deger & Gerstner 2017: the Fig. 3 neuron for E1 (Delta_u = 2 mV), the Fig. 5
-# neuron for E-I (Delta_u = 2.5 mV, identical for E and I); see the mf_vs_sm.py points
+# neuron for E-I (Delta_u = 2.5 mV, identical for E and I); see the standalone.py points
 E1_NEURON = dict(beta=0.5, theta=15.0, tau_m=20.0, u_r=0.0, tau_s=1.0)
 EI_NEURON = dict(beta_E=0.4, beta_I=0.4, theta_E=15.0, theta_I=15.0,
                  tau_m_E=20.0, tau_m_I=20.0, u_r_E=0.0, u_r_I=0.0,

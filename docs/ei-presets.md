@@ -63,8 +63,8 @@ From J_H downwards:
 | `EI-onset` | 900 | 0.985 | small cycle, r_E 3.4–56 Hz, period 51.6 ms |
 | `EI-cycle` | 850 | 0.930 | cycle, r_E 0.5–123 Hz, period 50.6 ms |
 
-The presets are defined in `scripts/mf_vs_sm.py` (`EI_POINTS`); the onset and cycle presets are
-copied into `scripts/ei_sigma_order.py`.
+The presets are defined in `scripts/standalone.py` (`EI_POINTS`); the onset and cycle presets are
+copied into `scripts/EI_sigma_order.py`.
 
 ### Mean field against spins
 
@@ -82,7 +82,7 @@ over whole cycles of r_E; spin averages over the whole 2000 ms.
 \*The Fourier peak of the spin trace is the first harmonic (23.5 ≈ 47.0 / 2). The mean ISI
 (1/r̄) is 45.8 ms for E and 53.4 ms for I at onset, against a 50 ms period.
 
-### dt-convergence (`ei_sigma_order.py`, mean field, dt = 0.2 / 0.1 / 0.05)
+### dt-convergence (`EI_sigma_order.py`, mean field, dt = 0.2 / 0.1 / 0.05)
 
 | preset | period order | σ_E order | r_max,E (Hz) | H_rev remainder E / I (finer halving) | verdict |
 |---|---|---|---|---|---|
@@ -114,7 +114,7 @@ For calibration, from the E1 reference (delta synapses):
 
 With identical neurons and equal weight rows, both populations receive the same input, so the
 mean field must collapse onto one population with J = 960 − 1200 = −240 mV·ms (preset
-`I1-fig5-collapsed` in `scripts/mf_vs_sm.py`, `E1_POINTS`).
+`I1-fig5-collapsed` in `scripts/standalone.py`, `E1_POINTS`).
 - **Mean field:** r_E = r_I = 16.913 Hz = the single population. σ is round-off (about
   1e−13), 0 cycles, ISI CV 0.3548.
 - **Spins (delta synapses; to be rerun):** the single population gives 16.913 Hz with
@@ -160,7 +160,7 @@ re-placed them for the exponential synapses (2026-12-02).
      Chosen, because it runs through the published point.
 3. **J_H by bisection on the leading growth rate**, then r_max, r̄ and the period at dt = 0.2 /
    0.1 / 0.05 for w(E→I) from 884 down to 770. The presets were picked from those.
-4. **Bifurcation scan** over the whole cut (`ei_bifurcations.py`, w(E→I) from 0 to 3840, 81 points):
+4. **Bifurcation scan** over the whole cut (`EI_bifurcations.py`, w(E→I) from 0 to 3840, 81 points):
    - One fixed point everywhere.
    - One crossing: a Hopf at 885.970 (19.907 Hz), unstable below.
    - At w(E→I) = 0 the fixed point is an unstable focus (r_E = 112.0 Hz, μ = +0.271 /ms).
@@ -169,14 +169,14 @@ re-placed them for the exponential synapses (2026-12-02).
 5. **Re-placement with τ_s = 3 / 6 ms** (mean field, dt = 0.1 unless stated):
    - z is in the linearization: for a tangent in z alone the JVP of `state_map` matches a
      central finite difference to 1e−11, and τ_s → 0 recovers the delta-synapse spectrum.
-   - `ei_bifurcations.py`: one fixed point over 0–3840 (μ between −0.011 and −0.034 /ms on
+   - `EI_bifurcations.py`: one fixed point over 0–3840 (μ between −0.011 and −0.034 /ms on
      the stable sides); Hopfs at 291.06 (unstable above) and 913.69 (unstable below). Both
      bisected again at dt = 0.2 and 0.05 (see "The presets").
    - Silent start against 1 % off the fixed point (5 s + 2 s) from 1000 down to 700: the
      same attractor everywhere but within 0.3 % of J_H, where both are still in transient.
    - r_E max, r̄_E, r̄_I, period, σ and H_rev at dt = 0.2 / 0.1 / 0.05 (5 s + 2 s) for 21
      values from 912 down to 700: all pass the resolution rule. Onset and cycle picked from
-     those, then confirmed by `ei_sigma_order.py` (1 s + 2 s).
+     those, then confirmed by `EI_sigma_order.py` (1 s + 2 s).
    - The old presets now reach: onset 875 (0.958·J_H) a cycle to 92 Hz, cycle 865 (0.947·J_H)
      to 105 Hz, burst 800 (0.876·J_H) a resolved cycle to 175 Hz, Fig. 5 the fixed point.
 
@@ -232,10 +232,10 @@ takes 49 s, against about 2 h with dense spectra.
 
 | script | what it does |
 |---|---|
-| `scripts/mf_vs_sm.py` | one system (`SYSTEM = "E1"` or `"EI"`) and one preset, mean field against spins: conventions table per population, rate and σ against time, the attractor in (r_E, r_I) with the fixed points, age distributions |
-| `scripts/ei_bifurcations.py` | the bifurcations along w(E→I), via `stability.scan_cut` and `find_bifurcations` |
-| `scripts/ei_sigma_order.py` | dt-order of the oscillating presets; tables and phase profiles in `scripts/figures/EI-sigma_order/` |
-| `scripts/mf_vs_sm.py`, `SYSTEM = "E1"` | holds `I1-fig5-collapsed` for the collapse check |
+| `scripts/standalone.py` | one system (`SYSTEM = "E1"` or `"EI"`) and one preset, mean field against spins: conventions table per population, rate and σ against time, the attractor in (r_E, r_I) with the fixed points, age distributions |
+| `scripts/EI_bifurcations.py` | the bifurcations along w(E→I), via `stability.scan_cut` and `find_bifurcations` |
+| `scripts/EI_sigma_order.py` | dt-order of the oscillating presets; tables and phase profiles in `scripts/figures/EI-sigma_order/` |
+| `scripts/standalone.py`, `SYSTEM = "E1"` | holds `I1-fig5-collapsed` for the collapse check |
 
 ## Open
 

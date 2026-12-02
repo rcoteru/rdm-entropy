@@ -2,7 +2,7 @@
 population (E, I) and for the aggregate, sigma, r_mean, the period and r_max at dt = 0.2, 0.1,
 0.05 and the observed orders; the per-halving increments of H_fwd and H_rev against
 r_mean ln 2; and the phase profile of the per-step sigma. The E-I counterpart of
-e1_sigma_order.py. """
+E1_sigma_order.py. """
 
 import math
 from pathlib import Path
@@ -23,7 +23,7 @@ NEURON = dict(beta_E=0.4, beta_I=0.4, theta_E=15.0, theta_I=15.0,
 POINTS = {
     # E-I presets along w(E→I) through Fig. 5. Neuron, w(E→E) = 960, w(I→E) = -1200,
     # w(I→I) = -1200 and E_exc = E_inh = 24 mV all as published; only w(E→I) moves. With the
-    # 3/6 ms synapses the mean field has two Hopfs on this cut (ei_bifurcations.py,
+    # 3/6 ms synapses the mean field has two Hopfs on this cut (EI_bifurcations.py,
     # 2026-12-02): J_H = 913.69 (19.25 Hz; r_E 19.78 / r_I 18.00 Hz; 913.72/913.69/913.67 at
     # dt 0.2/0.1/0.05), unstable BELOW, and a second near 291 (dt-sensitive), unstable above.
     # The cycle grows continuously from J_H (supercritical: the silent start and a start 1 %
@@ -191,7 +191,7 @@ if run_plot:
             plt.close(fig)
 
     (FIG / "tables.txt").write_text(
-        f"ei_sigma_order.py; mean field only; {hazard}; {IC} start; T_equi {T_EQUI:g} ms, "
+        f"EI_sigma_order.py; mean field only; {hazard}; {IC} start; T_equi {T_EQUI:g} ms, "
         f"T_meas {T_MEAS:g} ms; averages over whole cycles of r_E (analysis.cycle_window); "
         f"unresolved if the period's order is outside {P_RANGE} or the sign changes, or if a "
         f"population's H_rev grows faster than r_mean ln 2 by more than {REM_TOL:g} r_mean ln 2 "

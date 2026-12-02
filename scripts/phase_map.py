@@ -5,7 +5,7 @@ Mean field only, at one dt: exploration, not converged numbers.
 Per cell: the aggregate entropy production and rate, averaged over whole cycles of r_E, the
 peak r_E, and the attractor class; and, without simulating, whether the cell has a stable fixed
 point (stability.scan_cut), whose boundary is the Hopf line (a saddle-node where the fixed-point
-count changes instead). The 1-D cuts of scan_1d.py are drawn on the maps.
+count changes instead). The 1-D cuts of sweep.py are drawn on the maps.
 
 Cells next to the Hopf line relax too slowly to reach their attractor within the run (their
 growth rate goes to zero there): they are classed by stability.resolve_settling, and hatched on
@@ -34,7 +34,7 @@ EI_NEURON = dict(beta_E=0.4, beta_I=0.4, theta_E=15.0, theta_I=15.0,
                  tau_s_E=3.0, tau_s_I=6.0)
 
 # w_XY is X onto Y. Each map: the model, its x and y axes, everything else fixed, the presets
-# to mark (name: (x, y)) and the 1-D cut of scan_1d.py (a fixed y, over an x range).
+# to mark (name: (x, y)) and the 1-D cut of sweep.py (a fixed y, over an x range).
 MAPS = {
     "E1": dict(model=RDMIsingModelPoints, pops=("E",),
                x=("J", "J (mV ms)", torch.linspace(0.0, 600.0, 41)),

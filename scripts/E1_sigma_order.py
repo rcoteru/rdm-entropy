@@ -15,7 +15,7 @@ from rdme.mean_field import RDMIsingModel
 
 # ── Parameters ────────────────────────────────────────────────────────────────
 
-# the E1 cycle points of mf_vs_sm.py (single excitatory population on the Schwalger 2017
+# the E1 cycle points of standalone.py (single excitatory population on the Schwalger 2017
 # Fig. 3 neuron with tau_s = 1 ms; J_H = 294.45 at E = 15 mV, 195.73 at E = 30 mV, dt = 0.1)
 NEURON = dict(beta=0.5, theta=15.0, tau_m=20.0, u_r=0.0, tau_s=1.0, nu0=0.01, t_abs=4.0)
 POINTS = {
@@ -165,6 +165,6 @@ if run_plot:
         plt.close(fig)
 
     (FIG / "tables.txt").write_text(
-        f"e1_sigma_order.py; mean field only; {hazard}; {IC} start; T_equi {T_EQUI:g} ms, "
+        f"E1_sigma_order.py; mean field only; {hazard}; {IC} start; T_equi {T_EQUI:g} ms, "
         f"T_meas {T_MEAS:g} ms; averages over whole cycles (analysis.cycle_window on r)\n\n"
         + "\n".join(lines) + "\n")

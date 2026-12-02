@@ -43,7 +43,7 @@ E1_POINTS = {
     # Single excitatory population on the Fig. 3 neuron with tau_s = 1 ms; only J and E change.
     # J is set from the mean field's Hopf point J_H (bisection on leading_growth, poisson_cloglog,
     # dt = 0.1, 2026-12-02), unstable above; a single fixed point, no fold. The cycle points
-    # pass the dt rule of ei_sigma_order.py at dt 0.2/0.1/0.05 (period order in [0.5, 3], H_rev
+    # pass the dt rule of EI_sigma_order.py at dt 0.2/0.1/0.05 (period order in [0.5, 3], H_rev
     # remainder within 5 % of r_mean ln 2); sigma is first order in dt.
     # E = 15 mV: J_H = 294.45 (14.4 Hz, r 20.6 Hz; 296.79/294.45/293.19 at dt 0.2/0.1/0.05).
     # sigma moves ~7 % from dt = 0.1 to 0.05 at onset and cycle
@@ -81,7 +81,7 @@ EI_POINTS = {
                     E_exc=24.0, E_inh=24.0),
     # E-I presets along w(E→I) through Fig. 5. Neuron, w(E→E) = 960, w(I→E) = -1200,
     # w(I→I) = -1200 and E_exc = E_inh = 24 mV all as published; only w(E→I) moves. With the
-    # 3/6 ms synapses the mean field has two Hopfs on this cut (ei_bifurcations.py,
+    # 3/6 ms synapses the mean field has two Hopfs on this cut (EI_bifurcations.py,
     # 2026-12-02): J_H = 913.69 (19.25 Hz; r_E 19.78 / r_I 18.00 Hz; 913.72/913.69/913.67 at
     # dt 0.2/0.1/0.05), unstable BELOW, and a second near 291 (dt-sensitive), unstable above.
     # The cycle grows continuously from J_H (supercritical: the silent start and a start 1 %
