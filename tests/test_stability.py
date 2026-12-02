@@ -14,12 +14,12 @@ from rdme.mean_field import RDMWilsonCowan, RDMWilsonCowanBatch
 # The Schwalger 2017 Fig. 5 neuron, identical for E and I; dt = 0.2 keeps Q ~ 1000
 FIG5 = dict(beta_E=0.4, beta_I=0.4, theta_E=15.0, theta_I=15.0, tau_m_E=20.0, tau_m_I=20.0,
             u_r_E=0.0, u_r_I=0.0, tau_s_E=3.0, tau_s_I=6.0, nu0=0.01, t_abs=4.0,
-            dt=0.2, hazard="poisson_exact")
+            dt=0.2, hazard="poisson_cloglog")
 
 
 @pytest.fixture(scope="module")
 def settled():
-    net = RDMWilsonCowan(**SETTLED, dt=0.2, hazard="poisson_exact")
+    net = RDMWilsonCowan(**SETTLED, dt=0.2, hazard="poisson_cloglog")
     return net, net.fixed_points()[0]
 
 

@@ -297,7 +297,7 @@ class SpinModel:
         """ The firing rate lambda(h) the hazard represents, in 1/ms, shape (*b, N).
 
         The quantity the hazards actually differ by as dt -> 0; firing_prob is its rendering
-        on this step. "poisson" and "poisson_exact" share it exactly -- they are one model
+        on this step. "poisson_logit" and "poisson_cloglog" share it exactly -- they are one model
         under two discretization maps -- while "bernoulli" has its own, saturating at nu0. """
         return HAZARDS[self.hazard].rate(self.field() - self.theta_net, self.beta_net,
                                          self.nu0, self.dt).masked_fill(self.blocked(self.n), 0.0)
@@ -562,7 +562,7 @@ class SpinModel:
         s_next = s_trj[lo + 1:hi + 1].float()     # the realized spike s[t+1]
         s_cur  = s_trj[lo:hi].float()             # the realized spike s[t]
 
-        # -ln p(s | h) under the chosen hazard. For a logistic kernel ("poisson", or
+        # -ln p(s | h) under the chosen hazard. For a logistic kernel ("poisson_logit", or
         # "bernoulli" at nu0*dt = 1) this is the -s*h + softplus(h) this used to compute.
         ent_f = self._neg_log_prob(s_next, hf_a, n_fwd[lo:hi])
         ent_r = self._neg_log_prob(s_cur,  hr_a, n_rev[lo + 1:hi + 1])

@@ -28,7 +28,7 @@ says. Placing them by linear stability alone failed (see "What did not work").
     were recalled from the paper, not checked against its table.
   - At the presets, the inputs land at 12–18 mV against θ = 15 mV.
 - **Runs:**
-  - Numerics: `poisson_exact`, dt = 0.1 ms, silent start.
+  - Numerics: `poisson_cloglog`, dt = 0.1 ms, silent start.
   - Times: T_equi = 1000 ms, T_meas = 2000 ms.
   - Spins: N = 20000, E_ratio = 0.8. In the mean field, E_ratio only weights the aggregate.
 

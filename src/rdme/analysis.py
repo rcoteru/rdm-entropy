@@ -206,7 +206,7 @@ def isi_cv_spikes(s: torch.Tensor, dt: float) -> float:
 # ~~~~~~~~~~~~~~~~~
 
 # The reporting rule: every number comes with a dt -> 0 check, and the default is
-# Richardson extrapolation from a coarse pair (dt, dt/2) with `poisson_exact`. These three
+# Richardson extrapolation from a coarse pair (dt, dt/2) with `poisson_cloglog`. These three
 # are that rule. They were written in and for ising_dt-conv.py (now S1-dt_conv.py) and moved
 # here when the cycle-point, cost-table and API-check studies all needed the same refusal: a
 # guard that three scripts carry their own copy of is three guards that can disagree.
@@ -247,7 +247,7 @@ def richardson(vals: Sequence[float] | torch.Tensor, p: float | None = None,
 
       the successive differences change sign.  The sequence has a turning point, so it is not
           approaching the limit from one side and `vals[-1] - vals[-2]` is not an error
-          estimate. Measured on poisson's sigma at J = 17, which falls to dt ~ 1/3 and then
+          estimate. Measured on poisson_logit's sigma at J = 17, which falls to dt ~ 1/3 and then
           climbs: the old fallback read an "order" off the turning point and returned a limit
           with four digits, every one of them meaningless.
       an observed order outside p_range (default [0, 3]).  Same disease, caught one step

@@ -60,7 +60,7 @@ CUTS = {
 }
 SYSTEM = "EI"    # "E1" | "EI"
 
-hazard  = "poisson_exact"
+hazard  = "poisson_cloglog"
 nu0, t_abs = 0.01, 4.0
 IC      = "silent"
 TOL     = 1e-2              # age-grid truncation

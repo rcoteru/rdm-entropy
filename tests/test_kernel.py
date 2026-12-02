@@ -55,7 +55,7 @@ def test_reset_to_rest_is_pure_dead_time():
     assert bool(torch.isfinite(U).all())
 
     kw = dict(J=2.0, E=0.5, beta=2.0, theta=1.0, tau_m=6.0, dt=dt, t_abs=T_ABS,
-              hazard="poisson_exact")
+              hazard="poisson_cloglog")
     mf = RDMIsingModel(u_r=0.0, **kw)
     assert bool((mf.R == 0.0).all())
     a = mf.trajectory(400, pb=False)

@@ -363,8 +363,8 @@ class RDMNetwork:
     @torch.inference_mode()
     def hazard_rate(self) -> torch.Tensor:
         """ The firing rate lambda(h) the hazard represents, in 1/ms, (*b, M, Q).
-        Bounded by nu0 for "bernoulli", unbounded and exponential for "poisson" /
-        "poisson_exact", which share it exactly. """
+        Bounded by nu0 for "bernoulli", unbounded and exponential for "poisson_logit" /
+        "poisson_cloglog", which share it exactly. """
         return self._per_age(hzd.HAZARDS[self.hazard].rate, self.field())
 
     @torch.inference_mode()

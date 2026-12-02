@@ -1,5 +1,5 @@
-""" The three kernels against their closed forms. Under route B, `poisson` and `poisson_exact`
-discretize the same rate nu0 e^{beta h}; `bernoulli` is the legacy route-A kernel. """
+""" The three kernels against their closed forms. Under route B, `poisson_logit` and
+`poisson_cloglog` discretize the same rate nu0 e^{beta h}; `bernoulli` is the legacy route-A kernel. """
 
 import math
 
@@ -8,8 +8,8 @@ import torch
 
 import rdme.hazards as hzd
 
-ALL = ("bernoulli", "poisson", "poisson_exact")
-ROUTE_B = ("poisson", "poisson_exact")
+ALL = ("bernoulli", "poisson_logit", "poisson_cloglog")
+ROUTE_B = ("poisson_logit", "poisson_cloglog")
 
 
 @pytest.mark.parametrize("name", ALL)
@@ -39,20 +39,20 @@ def test_hazard_over_dt_converges_to_the_rate_at_first_order(name):
         assert errs[2] == pytest.approx(errs[1] / 2, rel=0.05), (x, errs)
 
 
-def test_poisson_exact_is_the_survival_of_its_rate():
+def test_poisson_cloglog_is_the_survival_of_its_rate():
     """ Phi = 1 - exp(-lambda dt). """
     h, beta, nu0, dt = torch.linspace(-3.0, 3.0, 121), 2.0, 1.0, 0.05
-    hz = hzd.HAZARDS["poisson_exact"]
+    hz = hzd.HAZARDS["poisson_cloglog"]
     lam = hz.rate(h.clone(), beta, nu0, dt)
     assert torch.allclose(hz.phi(h.clone(), beta, nu0, dt), -torch.expm1(-lam * dt),
                           rtol=0, atol=1e-15)
 
 
-def test_poisson_is_the_logistic_kernel_at_the_reference_log_odds():
+def test_poisson_logit_is_the_logistic_kernel_at_the_reference_log_odds():
     """ Phi = sigma(beta h + logit(nu0 dt)). """
     h, beta, nu0, dt = torch.linspace(-3.0, 3.0, 121), 2.0, 1.0, 0.125
     ell = math.log(nu0 * dt) - math.log1p(-nu0 * dt)
-    assert torch.allclose(hzd.HAZARDS["poisson"].phi(h.clone(), beta, nu0, dt),
+    assert torch.allclose(hzd.HAZARDS["poisson_logit"].phi(h.clone(), beta, nu0, dt),
                           torch.sigmoid(beta * h + ell), rtol=0, atol=1e-15)
 
 

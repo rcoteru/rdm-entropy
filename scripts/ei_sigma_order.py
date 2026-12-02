@@ -45,7 +45,7 @@ POINTS = {
 }
 E_RATIO = 0.8
 
-hazard  = "poisson_exact"
+hazard  = "poisson_cloglog"
 IC      = "silent"
 AGE_MAX = 25.0              # ms, only read by the "random" start
 

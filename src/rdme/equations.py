@@ -395,8 +395,8 @@ def tau2alpha(tau: torch.Tensor, dt: float = 1.0) -> torch.Tensor:
 # synaptic term is clamped at 0 through the window (update_synaptic_term), so it has
 # integrated only the time since the window ended -- (U - t_abs)/dt + 1 bins on the grid, at
 # least the continuum's U - t_abs, which is what keeps the bound free of dt. Every hazard obeys
-# Phi(h + d)/Phi(h) in [e^{-beta|d|}, e^{beta|d|}] -- exactly for "poisson", by concavity of
-# 1 - e^{-x} for "poisson_exact", and by sigma(x + d)/sigma(x) <= e^{|d|} for "bernoulli" -- and
+# Phi(h + d)/Phi(h) in [e^{-beta|d|}, e^{beta|d|}] -- exactly for "poisson_logit", by concavity of
+# 1 - e^{-x} for "poisson_cloglog", and by sigma(x + d)/sigma(x) <= e^{|d|} for "bernoulli" -- and
 # the boundary bin's share of the firing is at most 1. Hence, at every step and for every
 # population,
 #

@@ -23,7 +23,7 @@ WC: dict[str, Any] = {"E_ratio": 0.8, "w_EE": 3.67, "w_EI": 15.910, "w_IE": -7.9
 SETTLED = dict(WC, w_EE=0.5, w_EI=1.0, w_IE=-1.0, w_II=-1.0, E_exc=1.0, E_inh=1.0)
 
 # Every kernel, each at a step it admits that divides t_abs = 1 ms.
-HAZ_DT = [("poisson_exact", 0.2), ("poisson", 0.1), ("bernoulli", 0.5)]
+HAZ_DT = [("poisson_cloglog", 0.2), ("poisson_logit", 0.1), ("bernoulli", 0.5)]
 
 
 @pytest.fixture(autouse=True)

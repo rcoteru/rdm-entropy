@@ -16,7 +16,7 @@ from rdme.mean_field import RDMIsingModel
 from rdme.spin_model import SpinIsingModel
 
 DT = 0.25
-S1 = conftest.S1 | dict(hazard="poisson_exact", dt=DT)
+S1 = conftest.S1 | dict(hazard="poisson_cloglog", dt=DT)
 J_FP, J_CYC = 10.0, 17.0
 
 
@@ -26,7 +26,7 @@ def test_reset_term_matches_spin_model(dt, t_abs):
     """ The refractory term a spin's hazard sees at age n, simulated through update(), is the
     mean field's R(n): same hold through the dead time, same decay after it. """
     u_r, tau_m = -2.0, 12.0
-    kw = {"dt": dt, "t_abs": t_abs, "hazard": "poisson_exact"}
+    kw = {"dt": dt, "t_abs": t_abs, "hazard": "poisson_cloglog"}
     torch.manual_seed(0)
     sm = SpinIsingModel(200, 0.0, 0.0, 1.0, 0.0, tau_m, u_r=u_r, ic="silent", **kw)
     mf = RDMIsingModel(0.0, 0.0, 1.0, 0.0, tau_m, u_r=u_r, **kw)
@@ -49,7 +49,7 @@ def test_synaptic_clamp_matches_spin_model(t_abs):
     its next spike -- is the mean field's stationary S(n). u_r = 0 and beta = 1, theta = 0,
     so the reverse field the EPR reports is S_rev itself. """
     dt, E, tau_m = 0.25, 2.0, 3.0
-    kw = {"dt": dt, "t_abs": t_abs, "hazard": "poisson_exact"}
+    kw = {"dt": dt, "t_abs": t_abs, "hazard": "poisson_cloglog"}
     torch.manual_seed(0)
     sm = SpinIsingModel(200, 0.0, E, 1.0, 0.0, tau_m, u_r=0.0, ic="silent", **kw)
     mf = RDMIsingModel(0.0, E, 1.0, 0.0, tau_m, u_r=0.0, **kw)
@@ -81,7 +81,7 @@ def test_the_realised_dead_time_is_t_abs():
     t_abs, N, dt = 1.0, 4000, 0.2
     torch.manual_seed(0)
     sm = SpinIsingModel(N=N, J=0.0, E=6.0, beta=6.0, theta=0.0, tau_m=5.0, u_r=0.0,
-                        dt=dt, t_abs=t_abs, hazard="poisson_exact", ic="silent")
+                        dt=dt, t_abs=t_abs, hazard="poisson_cloglog", ic="silent")
     sm.forward(int(400 / dt))
     last = torch.full((N,), -10**9, dtype=torch.long)
     worst, seen = 10**9, 0

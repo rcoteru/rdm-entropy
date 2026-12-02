@@ -78,7 +78,7 @@ def test_sliding_epr_matches_the_joint_definition(hazard, dt):
 
 def test_batch_matches_single_systems():
     """ The sweeps run batched: each batch element is the single system with its parameters. """
-    W_EE, hazard, dt = [1.5, 2.0, 2.5], "poisson_exact", 0.2
+    W_EE, hazard, dt = [1.5, 2.0, 2.5], "poisson_cloglog", 0.2
     b = RDMWilsonCowanPoints(**{**WC, "w_EE": torch.tensor(W_EE)}, dt=dt, hazard=hazard)
     tb = b.entropy_trajectory(30, pb=False)
     for i, w in enumerate(W_EE):
@@ -93,7 +93,7 @@ def test_saturated_sigma_does_not_depend_on_the_dtype():
     there. Read off Phi, that log is a floor set by a dtype-dependent clamp, and float32 gave a
     sigma 40% below float64's (both far below the spins'); off the kernel's exact branch the
     two agree. """
-    P = S1 | dict(hazard="poisson_exact", dt=0.5)
+    P = S1 | dict(hazard="poisson_cloglog", dt=0.5)
     sig = []
     for dtype in (torch.float32, torch.float64):
         net = RDMIsingModel(60.0, **P, dtype=dtype)
@@ -111,7 +111,7 @@ def test_the_poisson_reference_carries_the_dt_divergence():
     raw, ref, rate = [], [], []
     for dt in (0.1, 0.05, 0.025):
         net = RDMIsingModel(J=2.0, E=0.5, beta=4.0, theta=0.5, tau_m=8.0, u_r=-3.0,
-                            dt=dt, nu0=1.0, t_abs=1.0, hazard="poisson_exact")
+                            dt=dt, nu0=1.0, t_abs=1.0, hazard="poisson_cloglog")
         net.forward(int(600 / dt))
         t = net.entropy_trajectory(int(40 / dt), pb=False)
         m = t["m"][:, 0]

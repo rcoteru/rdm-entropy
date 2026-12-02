@@ -41,7 +41,7 @@ E1_POINTS = {
     "fig3-E15": dict(E1_NEURON, J=0.0, E=15.0),
     "fig3-E30": dict(E1_NEURON, J=0.0, E=30.0),
     # Single excitatory population on the Fig. 3 neuron with tau_s = 1 ms; only J and E change.
-    # J is set from the mean field's Hopf point J_H (bisection on leading_growth, poisson_exact,
+    # J is set from the mean field's Hopf point J_H (bisection on leading_growth, poisson_cloglog,
     # dt = 0.1, 2026-12-02), unstable above; a single fixed point, no fold. The cycle points
     # pass the dt rule of ei_sigma_order.py at dt 0.2/0.1/0.05 (period order in [0.5, 3], H_rev
     # remainder within 5 % of r_mean ln 2); sigma is first order in dt.
@@ -123,7 +123,7 @@ SYSTEM = "EI"           # "E1" | "EI"
 NAME   = "EI-cycle"     # one of that system's points
 
 N       = 20000     # spins in the network model
-hazard  = "poisson_exact"   # "poisson_exact" | "poisson" | "bernoulli"
+hazard  = "poisson_cloglog"   # "poisson_cloglog" | "poisson_logit" | "bernoulli"
 IC      = "silent"          # "silent" | "random", the same start for both models
 AGE_MAX = 25.0              # ms, age window of the "random" start
 

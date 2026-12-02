@@ -15,8 +15,8 @@ TOL = 1e-2
 # (hazard, dt, J, beta) on S1: a healthy cycle, the bursting corner of the (beta, J) map
 # (CV ~ 10), and a near-silent fixed point, where the boundary bin holds almost all the mass
 # and the bound is tight. The window is sized from the field, not the kernel, so one kernel.
-CASES = [("poisson_exact", 0.5, 17.0, 6.0), ("poisson_exact", 0.5, 60.0, 15.25),
-         ("poisson_exact", 0.5, 10.0, 20.0)]
+CASES = [("poisson_cloglog", 0.5, 17.0, 6.0), ("poisson_cloglog", 0.5, 60.0, 15.25),
+         ("poisson_cloglog", 0.5, 10.0, 20.0)]
 
 
 def _worst_step_error(hazard, dt, J, beta, tol=TOL):
@@ -48,7 +48,7 @@ def test_the_window_bounds_the_truncation_at_every_step(hazard, dt, J, beta):
 def test_the_bound_is_tight_where_the_boundary_holds_the_mass():
     """ Near silence nearly every cohort sits in the last bin, and the realised error comes
     within a factor of two of tol: the window is not padded. """
-    assert _worst_step_error("poisson_exact", 0.5, 10.0, 20.0) > TOL / 4
+    assert _worst_step_error("poisson_cloglog", 0.5, 10.0, 20.0) > TOL / 4
 
 
 @pytest.mark.slow
@@ -59,7 +59,7 @@ def test_the_window_bounds_the_entropy_production(J, beta):
     two boundaries (the forward lumped bin and the reverse censoring bin) can differ. Averaged
     over 300 ms, longer than the bursting cell's 255 ms period. """
     dt = 0.5
-    P = S1 | dict(hazard="poisson_exact", J=J, beta=beta, dt=dt)
+    P = S1 | dict(hazard="poisson_cloglog", J=J, beta=beta, dt=dt)
     Q = RDMIsingModel(**P, tol=TOL).Q
     ref = RDMIsingModel(**P, tol=1e-8)
     QR, steps = ref.Q, int(300 / dt)
@@ -96,5 +96,5 @@ def test_the_window_bounds_the_entropy_production(J, beta):
 
 def test_the_window_does_not_depend_on_dt():
     """ U_max = (Q-1)*dt is a property of the model and tol; only its rounding to bins moves. """
-    U = [(RDMIsingModel(**S1 | dict(hazard="poisson_exact", J=17.0, dt=dt)).Q - 1) * dt for dt in (0.5, 0.25, 0.1)]
+    U = [(RDMIsingModel(**S1 | dict(hazard="poisson_cloglog", J=17.0, dt=dt)).Q - 1) * dt for dt in (0.5, 0.25, 0.1)]
     assert max(U) - min(U) <= 0.5, U

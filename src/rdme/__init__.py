@@ -4,26 +4,26 @@ THE MODEL (route B, decided 2026-11-07). A population of SRM_0 neurons whose fir
 maximum-caliber tilt of a Poisson reference process of rate nu0. Writing x = beta*h with
 h(u, t) = S(u, t) + R(u) - theta, c = nu0*dt and ell = logit(c):
 
-    poisson        Phi = sigma(x + ell)            -> rate nu0 e^x      (MaxCal at every dt)
-    poisson_exact  Phi = 1 - exp(-nu0 e^x dt)      -> rate nu0 e^x      (exact survival)
-    bernoulli      Phi = nu0*dt * sigma(x)         -> rate nu0 sigma(x) (route A, legacy)
+    poisson_logit    Phi = sigma(x + ell)            -> rate nu0 e^x      (MaxCal at every dt)
+    poisson_cloglog  Phi = 1 - exp(-nu0 e^x dt)      -> rate nu0 e^x      (exact survival)
+    bernoulli        Phi = nu0*dt * sigma(x)         -> rate nu0 sigma(x) (route A, legacy)
 
-One model, two kernels for it. `poisson` and `poisson_exact` share a rate function exactly and
-so are the same continuous-time model under two discretization maps; `bernoulli` is route A,
+One model, two kernels for it. `poisson_logit` and `poisson_cloglog` share a rate function
+exactly and so are the same continuous-time model under two discretization maps; `bernoulli` is route A,
 kept for comparison and for equivalence claims about the time-discrete construction this
 project started from, and is not the hazard of a measurement.
 
-Which to use. `poisson` is the model of BINNED DATA: maximum caliber against the reference, at
+Which to use. `poisson_logit` is the model of BINNED DATA: maximum caliber against the reference, at
 every bin width, so refining dt refines one variational problem instead of walking across a
-family of them. `poisson_exact` is the SOLVER for the same continuum: its per-bin error is
+family of them. `poisson_cloglog` is the SOLVER for the same continuum: its per-bin error is
 single-signed, so it approaches the limit monotonically and can be Richardson-extrapolated,
-while `poisson`'s error changes sign at threshold and the extrapolation fails on an attractor
+while `poisson_logit`'s error changes sign at threshold and the extrapolation fails on an attractor
 that crosses it. Measurements are quoted as a dt -> 0 limit, by default Richardson from a
-coarse pair (dt, dt/2) with `poisson_exact`.
+coarse pair (dt, dt/2) with `poisson_cloglog`.
 
 Parameters, and what is NOT one. nu0 is a rate UNIT, 1 ms^-1: the reference's rate, against
 which the tilt is measured. It is not identifiable on its own -- (nu0, theta) -> (nu0
-e^{beta delta}, theta + delta) leaves Phi unchanged for poisson_exact exactly -- which is why
+e^{beta delta}, theta + delta) leaves Phi unchanged for poisson_cloglog exactly -- which is why
 it is fixed rather than fitted. t_abs is the absolute refractory period in ms, a PHYSICAL dead
 time and an independent parameter: the route-B rate is unbounded and exponential, so t_abs is
 the only thing that caps the realised firing rate, at 1/t_abs. dt is the solver step and
@@ -56,7 +56,7 @@ alpha_m = 1 - exp(-dt/tau_m) is the exact solution of the second equation for an
 across the bin; it is skipped on the window's bins, so S = 0 up to and including the first
 eligible one (equations.update_synaptic_term). The only errors are the variation of rate and
 input within a bin, O(dt) over a fixed physical time -- bounded locally by lambda*dt/2 for
-`poisson_exact` (hazards.step_error).
+`poisson_cloglog` (hazards.step_error).
 
 Call-site conventions:
 

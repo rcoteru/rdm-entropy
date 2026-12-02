@@ -46,9 +46,9 @@ def test_stationary_rate_is_the_untruncated_renewal_rate():
 
 
 @pytest.mark.parametrize("build", [
-    lambda: RDMWilsonCowan(**SETTLED, dt=0.2, hazard="poisson_exact"),      # M = 2, Newton
+    lambda: RDMWilsonCowan(**SETTLED, dt=0.2, hazard="poisson_cloglog"),      # M = 2, Newton
     lambda: RDMIsingModel(J=30.0, E=0.2, beta=15.0, theta=1.0, tau_m=20.0, u_r=0.0,
-                          dt=0.2, hazard="poisson_exact", t_abs=0.0,
+                          dt=0.2, hazard="poisson_cloglog", t_abs=0.0,
                           Q=461),  # 5 roots; no dead time, so no bounded window: Q by hand
 ], ids=["wilson-cowan", "ising-multistable"])
 def test_fixed_points_do_not_move(build):
@@ -65,7 +65,7 @@ def test_fixed_points_do_not_move(build):
 
 def test_stationary_rate_matches_the_dynamics_at_a_fixed_point():
     """ Settled by integration rather than placed: rates() equals [int Survival du]^{-1}. """
-    net = RDMWilsonCowan(**SETTLED, dt=0.2, hazard="poisson_exact")
+    net = RDMWilsonCowan(**SETTLED, dt=0.2, hazard="poisson_cloglog")
     net.forward(15000)
     before = net.rates().clone()
     net.forward(500)
@@ -85,7 +85,7 @@ def _free_run(x, dt, *, nu0=1.0, t_abs=1.0, tol=1e-4, eq_ms=80.0, rec_ms=40.0):
     """ Time-averaged rate: the hard window makes the age distribution ring with period
     t_abs, so one instant of rates() is not the stationary rate. """
     net = RDMIsingModel(J=0.0, E=0.0, beta=1.0, theta=-x, tau_m=1.0, u_r=0.0,
-                        dt=dt, nu0=nu0, t_abs=t_abs, hazard="poisson_exact",
+                        dt=dt, nu0=nu0, t_abs=t_abs, hazard="poisson_cloglog",
                         tol=tol)
     net.forward(int(eq_ms / dt))
     r = float(net.trajectory(int(rec_ms / dt), pb=False)["m"][:, 0].mean()) / dt
@@ -122,11 +122,11 @@ def test_each_element_has_its_own_dead_time():
     """ t_abs is a kernel parameter like u_r, so a batch may sweep it, and each element is
     then the single system with its own window. """
     T_ABS, dt = [0.5, 1.0, 2.0], 0.25
-    b = RDMWilsonCowanPoints(**WC, t_abs=torch.tensor(T_ABS), dt=dt, hazard="poisson_exact")
+    b = RDMWilsonCowanPoints(**WC, t_abs=torch.tensor(T_ABS), dt=dt, hazard="poisson_cloglog")
     assert b.n_abs.tolist() == [[1, 1], [3, 3], [7, 7]]
     tb = b.trajectory(300, pb=False)
     for i, t_abs in enumerate(T_ABS):
-        ts = RDMWilsonCowan(**WC, t_abs=t_abs, dt=dt, hazard="poisson_exact",
+        ts = RDMWilsonCowan(**WC, t_abs=t_abs, dt=dt, hazard="poisson_cloglog",
                             Q=b.Q).trajectory(300, pb=False)
         assert (tb["m"][i] - ts["m"]).abs().max().item() < 1e-14, t_abs
 
@@ -134,7 +134,7 @@ def test_each_element_has_its_own_dead_time():
 def _two_populations(t_abs, w):
     one = lambda v: [v, v]
     return RDMNetwork(2, torch.tensor(w), [800, 200], one(1.0), one(30.0), one(1.0), one(6.0),
-                      u_r=one(-0.5), tau_s=one(3.0), t_abs=t_abs, dt=0.25, hazard="poisson_exact", Q=60)
+                      u_r=one(-0.5), tau_s=one(3.0), t_abs=t_abs, dt=0.25, hazard="poisson_cloglog", Q=60)
 
 
 def test_each_population_has_its_own_dead_time():

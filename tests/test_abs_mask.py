@@ -14,7 +14,7 @@ from conftest import S1
 from rdme.mean_field import RDMIsingModel
 from rdme.spin_model import SpinIsingModel
 
-HZ = "poisson_exact"
+HZ = "poisson_cloglog"
 
 
 def _cycle(**kw):

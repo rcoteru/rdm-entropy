@@ -23,15 +23,15 @@ import torch
 # function, nu0 for the rate unit and c = nu0*dt for the reference's per-bin firing
 # probability:
 #
-#   poisson        Phi = sigma(x + ell),  ell = logit(c)      rate nu0 e^x
-#   poisson_exact  Phi = 1 - exp(-nu0 e^x dt)                 rate nu0 e^x
-#   bernoulli      Phi = nu0*dt * sigma(x)                    rate nu0*sigma(x)
+#   poisson_logit    Phi = sigma(x + ell),  ell = logit(c)      rate nu0 e^x
+#   poisson_cloglog  Phi = 1 - exp(-nu0 e^x dt)                 rate nu0 e^x
+#   bernoulli        Phi = nu0*dt * sigma(x)                    rate nu0*sigma(x)
 #
-# ONE model, TWO kernels for it. poisson and poisson_exact share a rate function exactly and
+# ONE model, TWO kernels for it. poisson_logit and poisson_cloglog share a rate function exactly and
 # so are the same continuous-time model, reached by two different discretization maps:
 # maximum caliber at each bin, and exact survival. The pair exists because the two maps have
 # different error structure, which is a question about the solver rather than about the model
-# -- see poisson_exact_hazard.
+# -- see poisson_cloglog_hazard.
 #
 # bernoulli is NOT the model. It is route A, kept for comparison and for equivalence claims
 # about the time-discrete construction the project started from: a neuron is offered an update
@@ -44,7 +44,7 @@ import torch
 # Why the Poisson reference is the model. Maximum caliber against a reference measure that
 # fires with probability c per bin regardless of the field, under a mean-activity constraint,
 # gives a logistic kernel with the reference's log-odds added to the field, at EVERY step.
-# That is `poisson`, and it is MaxCal at every dt rather than at one privileged step, so
+# That is `poisson_logit`, and it is MaxCal at every dt rather than at one privileged step, so
 # refining dt refines one variational problem instead of walking across a family of them. The
 # reference is a Poisson process of rate nu0, which is also the model's own reference measure
 # in the entropy production: H and H_rev are reported against it (finite as dt -> 0) rather
@@ -52,12 +52,12 @@ import torch
 #
 # nu0 is a UNIT, not a calibration. It is the rate at which the reference process fires, fixed
 # at 1 ms^-1, and the exponential tilt e^{beta*h} is measured against it; (nu0, theta) ->
-# (nu0 e^{beta delta}, theta + delta) leaves Phi unchanged for poisson_exact exactly, which is
+# (nu0 e^{beta delta}, theta + delta) leaves Phi unchanged for poisson_cloglog exactly, which is
 # the reparametrization the tests pin down. There is no time quantum: dt is the solver step
 # and nothing else, and t_abs -- the physical dead time -- is an independent parameter of the
 # model rather than a shadow of the step.
 #
-# The ceiling. poisson and poisson_exact have an UNBOUNDED, exponential rate, so nothing in
+# The ceiling. poisson_logit and poisson_cloglog have an UNBOUNDED, exponential rate, so nothing in
 # the kernel caps the firing rate; the cap is the absolute refractory window t_abs, which
 # bounds the realised rate by 1/t_abs. That is the SRM convention and is why a run with
 # t_abs = 0 can reach arbitrary rates. bernoulli's rate saturates at nu0 instead, one spike
@@ -144,7 +144,7 @@ def bernoulli_log1m_phi(h, beta, nu0, dt, inplace: bool = False):
 # Route B: the Poisson reference, by maximum caliber
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-def _poisson_logit(nu0: float, dt: float) -> float:
+def _reference_logit(nu0: float, dt: float) -> float:
     """ ell = logit(c) with c = nu0*dt, the reference log-odds, in float64 Python.
 
     Once per call, not per element: it is a property of the (nu0, dt) pair and folding it into
@@ -152,12 +152,12 @@ def _poisson_logit(nu0: float, dt: float) -> float:
     diverges; `check_step` refuses dt there, so this is only ever called with c < 1. """
     c = nu0 * dt
     if not 0.0 < c < 1.0:
-        raise ValueError(f"the poisson kernel needs 0 < c = nu0*dt < 1, got c = {c:.6g} "
+        raise ValueError(f"the poisson_logit kernel needs 0 < c = nu0*dt < 1, got c = {c:.6g} "
                          f"(nu0={nu0}, dt={dt}).")
     return math.log(c) - math.log1p(-c)
 
 
-def poisson_hazard(h, beta, nu0, dt, inplace: bool = False):
+def poisson_logit_hazard(h, beta, nu0, dt, inplace: bool = False):
     """ Phi = sigma(beta*h + ell): maximum caliber against a Poisson reference measure.
 
     The reference fires with probability c = nu0*dt per bin, independently of the field, and
@@ -171,8 +171,8 @@ def poisson_hazard(h, beta, nu0, dt, inplace: bool = False):
     no privileged dt at which it reduces to the sigmoid, and that is the point -- under route
     B nothing is calibrated to a time quantum. """
     if inplace:
-        return h.mul_(beta).add_(_poisson_logit(nu0, dt)).sigmoid_()
-    return torch.sigmoid(beta * h + _poisson_logit(nu0, dt))
+        return h.mul_(beta).add_(_reference_logit(nu0, dt)).sigmoid_()
+    return torch.sigmoid(beta * h + _reference_logit(nu0, dt))
 
 
 def poisson_rate(h, beta, nu0, dt, inplace: bool = False):
@@ -200,37 +200,37 @@ def poisson_rate(h, beta, nu0, dt, inplace: bool = False):
     return y.clamp_max(torch.finfo(y.dtype).max)
 
 
-def poisson_logphi(h, beta, nu0, dt, inplace: bool = False):
+def poisson_logit_logphi(h, beta, nu0, dt, inplace: bool = False):
     """ ln Phi = -softplus(-(beta*h + ell)), exact at both tails: at strong drive it goes to
     0 from below rather than losing the digits of a Phi that has rounded to one, and at weak
     drive it goes to beta*h + ell linearly rather than to ln(0). """
     if inplace:
-        x = h.mul_(beta).add_(_poisson_logit(nu0, dt)).neg_()
+        x = h.mul_(beta).add_(_reference_logit(nu0, dt)).neg_()
         return torch.nn.functional.softplus(x).neg_()
-    return -torch.nn.functional.softplus(-(beta * h + _poisson_logit(nu0, dt)))
+    return -torch.nn.functional.softplus(-(beta * h + _reference_logit(nu0, dt)))
 
 
-def poisson_log1m_phi(h, beta, nu0, dt, inplace: bool = False):
+def poisson_logit_log1m_phi(h, beta, nu0, dt, inplace: bool = False):
     """ ln(1 - Phi) = -softplus(beta*h + ell), the mirror image of logphi and exact for the
     same reason. This is the branch bernoulli has to rearrange to keep; here it is the closed
     form already, the logistic kernel being symmetric under x -> -x. """
     if inplace:
-        x = h.mul_(beta).add_(_poisson_logit(nu0, dt))
+        x = h.mul_(beta).add_(_reference_logit(nu0, dt))
         return torch.nn.functional.softplus(x).neg_()
-    return -torch.nn.functional.softplus(beta * h + _poisson_logit(nu0, dt))
+    return -torch.nn.functional.softplus(beta * h + _reference_logit(nu0, dt))
 
 
 # Route B: the same model, by exact survival
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-# The continuum rate of this kernel IS poisson's, so the function is shared rather than
+# The continuum rate of this kernel IS poisson_logit's, so the function is shared rather than
 # duplicated. Comparing the two rates has to compare the same object: two copies that happened
 # to agree today could drift tomorrow, and the whole point of the pair is that they are one
 # model under two discretization maps.
-poisson_exact_rate = poisson_rate
+poisson_cloglog_rate = poisson_rate
 
 
-def _poisson_exact_y(h, beta, nu0, dt, inplace: bool = False):
+def _poisson_cloglog_y(h, beta, nu0, dt, inplace: bool = False):
     """ y = lambda*dt = nu0 e^{beta*h} dt, the exponent the survival is built from.
 
     Factored out because all four branches below need exactly it, in exactly this order, and
@@ -246,17 +246,17 @@ def _poisson_exact_y(h, beta, nu0, dt, inplace: bool = False):
     return y.clamp_max(torch.finfo(y.dtype).max)
 
 
-def poisson_exact_hazard(h, beta, nu0, dt, inplace: bool = False):
+def poisson_cloglog_hazard(h, beta, nu0, dt, inplace: bool = False):
     """ Phi = 1 - exp(-lambda*dt) with lambda = nu0 e^{beta*h}: the exact survival of a Poisson
     process whose EXPONENTIAL rate is frozen across the bin.
 
-    The same continuous-time model as "poisson" -- identical rate function, identical dt -> 0
+    The same continuous-time model as "poisson_logit" -- identical rate function, identical dt -> 0
     limit -- reached by a different discretization map, and the SOLVER the dt -> 0 reporting
-    rule is run with. poisson gets to the limit by maximum caliber at each bin, which makes it
+    rule is run with. poisson_logit gets to the limit by maximum caliber at each bin, which makes it
     the right model for binned data but gives it a per-bin error that CHANGES SIGN at
     threshold: writing x = beta*h and c = nu0*dt,
 
-        poisson:  Phi/dt = nu0 e^x / (1 + c(e^x - 1))
+        poisson_logit:  Phi/dt = nu0 e^x / (1 + c(e^x - 1))
 
     sits above the rate for x < 0 and below it for x > 0. On an attractor that crosses
     threshold the quiet and bursting phases then contribute O(dt) errors of opposite sign, and
@@ -264,33 +264,33 @@ def poisson_exact_hazard(h, beta, nu0, dt, inplace: bool = False):
     one that Richardson extrapolation cannot be run on. Exact survival is single-signed (it
     always underestimates, 1 - e^{-z} <= z), so it approaches the same limit monotonically.
 
-    Use "poisson" to MODEL binned data, "poisson_exact" to SOLVE the model -- and to extrapolate
-    it, which is why it is the default hazard of a measurement. Its local relative error is
+    Use "poisson_logit" to MODEL binned data, "poisson_cloglog" to SOLVE the model -- and to
+    extrapolate it, which is why it is the default hazard of a measurement. Its local relative error is
     bounded by lambda*dt/2; `step_error` reports it and `check_accuracy` tests it. """
     if inplace:
-        return _poisson_exact_y(h, beta, nu0, dt, inplace=True).neg_().expm1_().neg_()
-    return -torch.expm1(-_poisson_exact_y(h, beta, nu0, dt))
+        return _poisson_cloglog_y(h, beta, nu0, dt, inplace=True).neg_().expm1_().neg_()
+    return -torch.expm1(-_poisson_cloglog_y(h, beta, nu0, dt))
 
 
-def poisson_exact_logphi(h, beta, nu0, dt, inplace: bool = False):
+def poisson_cloglog_logphi(h, beta, nu0, dt, inplace: bool = False):
     """ ln Phi = ln(-expm1(-y)). Through expm1 so a rarely-firing neuron, where Phi ~ lambda*dt,
     keeps full precision rather than bottoming out in 1 - (1 - x). The clamp is for y
     underflowing to zero at extreme negative drive, where ln Phi is -inf and only multiplies an
     event that did not happen. """
     if inplace:
-        y = _poisson_exact_y(h, beta, nu0, dt, inplace=True)
+        y = _poisson_cloglog_y(h, beta, nu0, dt, inplace=True)
         return y.neg_().expm1_().neg_().clamp_min_(torch.finfo(y.dtype).tiny).log_()
-    y = _poisson_exact_y(h, beta, nu0, dt)
+    y = _poisson_cloglog_y(h, beta, nu0, dt)
     return torch.log((-torch.expm1(-y)).clamp_min(torch.finfo(y.dtype).tiny))
 
 
-def poisson_exact_log1m_phi(h, beta, nu0, dt, inplace: bool = False):
+def poisson_cloglog_log1m_phi(h, beta, nu0, dt, inplace: bool = False):
     """ ln(1 - Phi) = -y exactly: the survival the kernel is defined by, read off before it is
     exponentiated. Finite wherever y is, including the drives at which Phi itself rounds to
     one. """
     if inplace:
-        return _poisson_exact_y(h, beta, nu0, dt, inplace=True).neg_()
-    return -_poisson_exact_y(h, beta, nu0, dt)
+        return _poisson_cloglog_y(h, beta, nu0, dt, inplace=True).neg_()
+    return -_poisson_cloglog_y(h, beta, nu0, dt)
 
 
 # The registry
@@ -301,11 +301,11 @@ class Hazard(NamedTuple):
 
     rate is carried because the models differ in the limit precisely through it, so comparing
     rates is comparing models while comparing Phi is comparing models-and-resolutions. There
-    are TWO distinct rate functions here, bernoulli's and poisson's; poisson_exact shares
-    poisson's, which is exactly how one reads off that the two are one model.
+    are TWO distinct rate functions here, bernoulli's and poisson_logit's; poisson_cloglog shares
+    poisson_logit's, which is exactly how one reads off that the two are one model.
 
     logphi/log1m_phi are carried because ln Phi and ln(1 - Phi) each have a closed form that stays exact where Phi itself has lost its digits -- at strong drive
-    poisson_exact rounds to one in float32, and ln(1 - Phi) computed from it is -inf, while the
+    poisson_cloglog rounds to one in float32, and ln(1 - Phi) computed from it is -inf, while the
     direct form -lambda*dt is perfectly finite. The spin EPR estimator reads single spikes
     rather than an age distribution, so it pays that cost per neuron and needs the exact
     branches.
@@ -345,32 +345,32 @@ class Hazard(NamedTuple):
 
 # The step caps, as functions of nu0. Each returns the largest admissible dt, or None.
 #
-#   bernoulli      Phi = nu0*dt*sigma would exceed 1 above dt = 1/nu0: an update probability
-#                  above one. The edge itself is admissible and is the legacy discrete model.
-#   poisson        c = nu0*dt is a probability and ell = logit(c) diverges as c -> 1, where
-#                  the reference measure fires every bin and the tilt has nothing left to
-#                  tilt. The cap is STRICT: c < 1, not c <= 1.
-#   poisson_exact  Phi = 1 - e^{-y} is a probability for every y, so nothing caps dt here. The
-#                  step is set by accuracy alone -- see step_error -- which is the other half
-#                  of why this is the kernel the dt -> 0 limit is taken with.
+#   bernoulli        Phi = nu0*dt*sigma would exceed 1 above dt = 1/nu0: an update probability
+#                    above one. The edge itself is admissible and is the legacy discrete model.
+#   poisson_logit    c = nu0*dt is a probability and ell = logit(c) diverges as c -> 1, where
+#                    the reference measure fires every bin and the tilt has nothing left to
+#                    tilt. The cap is STRICT: c < 1, not c <= 1.
+#   poisson_cloglog  Phi = 1 - e^{-y} is a probability for every y, so nothing caps dt here. The
+#                    step is set by accuracy alone -- see step_error -- which is the other half
+#                    of why this is the kernel the dt -> 0 limit is taken with.
 
-def _cap_bernoulli(nu0: float) -> float: return 1.0 / nu0
-def _cap_poisson(nu0: float) -> float:   return math.nextafter(1.0 / nu0, 0.0)
-def _cap_none(nu0: float) -> None:       return None
+def _cap_bernoulli(nu0: float) -> float:     return 1.0 / nu0
+def _cap_poisson_logit(nu0: float) -> float: return math.nextafter(1.0 / nu0, 0.0)
+def _cap_none(nu0: float) -> None:           return None
 
 
 HAZARDS: dict[str, Hazard] = {
-    "bernoulli":     Hazard(bernoulli_hazard, bernoulli_rate,
-                            bernoulli_logphi, bernoulli_log1m_phi, _cap_bernoulli),
-    "poisson":       Hazard(poisson_hazard, poisson_rate,
-                            poisson_logphi, poisson_log1m_phi, _cap_poisson),
-    "poisson_exact": Hazard(poisson_exact_hazard, poisson_exact_rate,
-                            poisson_exact_logphi, poisson_exact_log1m_phi, _cap_none),
+    "bernoulli":       Hazard(bernoulli_hazard, bernoulli_rate,
+                              bernoulli_logphi, bernoulli_log1m_phi, _cap_bernoulli),
+    "poisson_logit":   Hazard(poisson_logit_hazard, poisson_rate,
+                              poisson_logit_logphi, poisson_logit_log1m_phi, _cap_poisson_logit),
+    "poisson_cloglog": Hazard(poisson_cloglog_hazard, poisson_cloglog_rate,
+                              poisson_cloglog_logphi, poisson_cloglog_log1m_phi, _cap_none),
 }
 
 #: The hazard a measurement is run with unless it says otherwise (route B, 2026-11-07). It is
 #: still its own axis and every script states it.
-DEFAULT_HAZARD = "poisson_exact"
+DEFAULT_HAZARD = "poisson_cloglog"
 
 
 # Accuracy of the step
@@ -438,7 +438,7 @@ def resolve_timesteps(dt: float, t_abs: float | torch.Tensor, nu0: float,
       nu0   the RATE UNIT, in 1/ms: the rate of the Poisson reference measure the kernel is a
             tilt of. Fixed at 1 ms^-1. It is not a free parameter -- (nu0, theta) ->
             (nu0 e^{beta delta}, theta + delta) is an exact reparametrization for
-            poisson_exact, so only nu0 e^{-beta theta} is identifiable -- and it is carried
+            poisson_cloglog, so only nu0 e^{-beta theta} is identifiable -- and it is carried
             explicitly anyway, so that a model never has to be read as "whatever 1/dt0 was".
 
       t_abs the absolute refractory period, in ms: a PHYSICAL dead time, an independent
@@ -452,9 +452,9 @@ def resolve_timesteps(dt: float, t_abs: float | torch.Tensor, nu0: float,
             being integrated. It is the quantity to refine until observables stop moving.
 
     The reporting rule reduces to one case: every number comes from a dt -> 0 check, by
-    default Richardson extrapolation from a coarse pair (dt, dt/2) with `poisson_exact`, whose
-    convergence is monotone. `poisson`'s per-bin error changes sign at threshold, so Richardson
-    on it fails on an attractor that crosses threshold; quote `poisson` at a stated dt, or
+    default Richardson extrapolation from a coarse pair (dt, dt/2) with `poisson_cloglog`, whose
+    convergence is monotone. `poisson_logit`'s per-bin error changes sign at threshold, so
+    Richardson on it fails on an attractor that crosses threshold; quote `poisson_logit` at a stated dt, or
     extrapolate the solver and compare.
 
     Checks only what (dt, t_abs, nu0) can answer on their own -- positivity, and the

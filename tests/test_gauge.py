@@ -1,5 +1,5 @@
 """ The gauge move (nu0, theta) -> (nu0 e^{beta delta}, theta + delta) changes nothing: only
-nu0 e^{-beta theta} is identifiable. Exact for poisson_exact; for poisson it holds in the
+nu0 e^{-beta theta} is identifiable. Exact for poisson_cloglog; for poisson_logit it holds in the
 reference log-odds logit(nu0 dt) instead. """
 
 import math
@@ -12,24 +12,24 @@ from rdme.mean_field import RDMIsingModel
 
 
 @pytest.mark.parametrize("delta", [-0.3, 0.1, 0.7])
-def test_poisson_exact_phi_is_gauge_invariant(delta):
+def test_poisson_cloglog_phi_is_gauge_invariant(delta):
     beta, nu0, dt, theta = 6.0, 1.0, 0.1, 0.5
     S = torch.linspace(-1.0, 2.0, 201)
-    hz = hzd.HAZARDS["poisson_exact"]
+    hz = hzd.HAZARDS["poisson_cloglog"]
     a = hz.phi(S - theta, beta, nu0, dt)
     b = hz.phi(S - (theta + delta), beta, nu0 * math.exp(beta * delta), dt)
     assert torch.allclose(a, b, rtol=1e-14, atol=1e-300)
 
 
 @pytest.mark.parametrize("delta", [-0.3, 0.1, 0.7])
-def test_poisson_phi_is_gauge_invariant_in_the_log_odds(delta):
+def test_poisson_logit_phi_is_gauge_invariant_in_the_log_odds(delta):
     """ (ell, theta) -> (ell + beta delta, theta + delta); the naive nu0 e^{beta delta} is a
     different kernel at finite dt. """
     beta, nu0, dt, theta = 2.0, 1.0, 0.1, 0.5
     S = torch.linspace(-1.0, 2.0, 201)
     ell = math.log(nu0 * dt) - math.log1p(-nu0 * dt)
     nu0_b = (1.0 / (1.0 + math.exp(-(ell + beta * delta)))) / dt
-    hz = hzd.HAZARDS["poisson"]
+    hz = hzd.HAZARDS["poisson_logit"]
     a = hz.phi(S - theta, beta, nu0, dt)
     assert torch.allclose(a, hz.phi(S - (theta + delta), beta, nu0_b, dt), rtol=1e-13, atol=1e-300)
     if abs(delta) > 0.2:
@@ -39,7 +39,7 @@ def test_poisson_phi_is_gauge_invariant_in_the_log_odds(delta):
 
 def _pair(delta, beta=6.0):
     P = {"J": 10.0, "E": 0.0, "beta": beta, "tau_m": 15.0, "u_r": -15.0,
-             "dt": 0.25, "t_abs": 1.0, "hazard": "poisson_exact"}
+             "dt": 0.25, "t_abs": 1.0, "hazard": "poisson_cloglog"}
     return (RDMIsingModel(**P, theta=0.5, nu0=1.0),
             RDMIsingModel(**P, theta=0.5 + delta, nu0=math.exp(beta * delta)))
 

@@ -25,7 +25,7 @@ POINTS = {
     "E1-30-cycle": dict(NEURON, J=260.0, E=30.0),     # 1.33 J_H
 }
 
-hazard  = "poisson_exact"
+hazard  = "poisson_cloglog"
 IC      = "silent"
 AGE_MAX = 25.0              # ms, only read by the "random" start
 

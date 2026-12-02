@@ -11,13 +11,13 @@ from rdme.spin_model import SpinIsingModel
 
 def _run(global_dtype):
     torch.set_default_dtype(global_dtype)    # the autouse fixture restores float64
-    wc = RDMWilsonCowan(**WC, dt=0.2, hazard="poisson_exact")
+    wc = RDMWilsonCowan(**WC, dt=0.2, hazard="poisson_cloglog")
     out = {"roots": wc.fixed_points()}
     out |= {f"wc.{k}": v for k, v in wc.entropy_trajectory(30, pb=False).items()}
-    pts = RDMWilsonCowanPoints(**{**WC, "w_EE": [1.5, 2.5]}, dt=0.2, hazard="poisson_exact")
+    pts = RDMWilsonCowanPoints(**{**WC, "w_EE": [1.5, 2.5]}, dt=0.2, hazard="poisson_cloglog")
     out["points.m"] = pts.trajectory(30)["m"]
     ising = RDMIsingModelBatch([1.2375, 17.0], 0.0, 6.0, 0.5, 15.0, u_r=-15.0,
-                               dt=0.5, hazard="poisson_exact")
+                               dt=0.5, hazard="poisson_cloglog")
     out["ising.sigma"] = ising.entropy_trajectory(30, pb=False)["sigma"]
     out["ising.w"] = ising.w
     return out
@@ -33,7 +33,7 @@ def test_the_mean_field_ignores_the_global_default_dtype():
 def _spins(global_dtype):
     torch.set_default_dtype(global_dtype)
     torch.manual_seed(0)
-    sm = SpinIsingModel(500, 17.0, **S1 | dict(hazard="poisson_exact", dt=0.5),
+    sm = SpinIsingModel(500, 17.0, **S1 | dict(hazard="poisson_cloglog", dt=0.5),
                         device="cpu", ic="random")
     sm.forward(100)
     return sm.trajectory(100) | sm.entropy_trajectory(100, chunk=64, lookahead=64)
@@ -53,7 +53,7 @@ def test_ising_points_are_the_batch_elementwise():
     import torch
     from rdme.mean_field import RDMIsingModelPoints
     kw = dict(beta=6.0, theta=0.5, tau_m=15.0, u_r=-15.0, dt=0.2,
-              hazard="poisson_exact")
+              hazard="poisson_cloglog")
     J, E = torch.tensor([1.0, 17.0]), torch.tensor([0.0, 0.3])
     grid = RDMIsingModelBatch(J, E, **kw).trajectory(50, pb=False)["m"]          # (2, 2, T, 1)
     Jc, Ec = torch.meshgrid(J, E, indexing="ij")

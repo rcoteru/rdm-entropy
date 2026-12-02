@@ -15,7 +15,7 @@ Q = 300
 
 
 def _pair(ic, dt=0.25, t_abs=1.0, N=200_000, **over):
-    kw = conftest.S1 | dict(hazard="poisson_exact", dt=dt, t_abs=t_abs, J=10.0) | over
+    kw = conftest.S1 | dict(hazard="poisson_cloglog", dt=dt, t_abs=t_abs, J=10.0) | over
     torch.manual_seed(0)
     return SpinIsingModel(N, **kw, ic=ic), RDMIsingModel(**kw, Q=Q, ic=ic)
 

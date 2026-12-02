@@ -31,7 +31,7 @@ E_RATIO = 0.8
 W_MAX, N_W = 3840.0, 81     # scan of w(E→I), mV ms: 0 .. 4 x 960
 R_CAP   = 0.5               # the scan ends where a stable rate reaches r t_abs = R_CAP
 
-hazard, nu0, t_abs = "poisson_exact", 0.01, 4.0
+hazard, nu0, t_abs = "poisson_cloglog", 0.01, 4.0
 dt      = 0.1               # ms
 TOL     = 0.01              # mV ms, the bisection of each bifurcation
 PI_T    = 1000.0            # ms of power iteration per growth rate, after as long a burn-in
