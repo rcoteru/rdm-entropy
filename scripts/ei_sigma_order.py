@@ -18,7 +18,7 @@ from rdme.mean_field import RDMWilsonCowan
 
 # the E-I presets of wc_mf_vs_sm.py (copied, with their comments there)
 NEURON = dict(beta_E=0.4, beta_I=0.4, theta_E=15.0, theta_I=15.0,
-              tau_int_E=20.0, tau_int_I=20.0, u_r_E=0.0, u_r_I=0.0,
+              tau_m_E=20.0, tau_m_I=20.0, u_r_E=0.0, u_r_I=0.0,
               tau_s_E=3.0, tau_s_I=6.0, nu0=0.01, t_abs=4.0)
 POINTS = {
     # E-I presets along w(E→I) through Fig. 5. Neuron, w(E→E) = 960, w(I→E) = -1200,

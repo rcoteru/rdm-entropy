@@ -28,9 +28,9 @@ from rdme.mean_field import RDMIsingModelPoints, RDMWilsonCowanPoints
 
 # ── Parameters ────────────────────────────────────────────────────────────────
 
-E1_NEURON = dict(beta=0.5, theta=15.0, tau_int=20.0, u_r=0.0, tau_s=3.0)
+E1_NEURON = dict(beta=0.5, theta=15.0, tau_m=20.0, u_r=0.0, tau_s=3.0)
 EI_NEURON = dict(beta_E=0.4, beta_I=0.4, theta_E=15.0, theta_I=15.0,
-                 tau_int_E=20.0, tau_int_I=20.0, u_r_E=0.0, u_r_I=0.0,
+                 tau_m_E=20.0, tau_m_I=20.0, u_r_E=0.0, u_r_I=0.0,
                  tau_s_E=3.0, tau_s_I=6.0)
 
 # w_XY is X onto Y. Each map: the model, its x and y axes, everything else fixed, the presets

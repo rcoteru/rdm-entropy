@@ -76,52 +76,51 @@ def compute_total_input(
 # constant tau_s^b (Schwalger, Deger & Gerstner 2017, Eq. 27, without its delay), integrated
 # exactly with the rate frozen over a step:
 #
-#   z^b_t = e_b z^b_{t-1} + (1 - e_b) r^b_t,      e_b = exp(-dt/tau_s^b),
+#   z^b_t = (1 - alpha_s^b) z^b_{t-1} + alpha_s^b r^b_t,      alpha_s^b = 1 - exp(-dt/tau_s^b),
 #
 # and I^a_t = sum_b w^{ab} z^b_t + E^a. The input of step t first enters the field at t+1, as
 # before. On the reversed path the current is recomputed from the reversed spikes, which in
 # original time is the same filter run backwards over the FUTURE rates,
 #
-#   z~^b_t = e_b z~^b_{t+1} + (1 - e_b) r^b_t,
+#   z~^b_t = (1 - alpha_s^b) z~^b_{t+1} + alpha_s^b r^b_t,
 #
 # always evaluated backwards over a block of stored rates: run forward in t it would divide by
-# e_b < 1 every step and amplify round-off.
+# 1 - alpha_s^b < 1 every step and amplify round-off. alpha_s comes from tau2alpha, as the
+# membrane's alpha does.
 
-def synaptic_decay(tau_s: torch.Tensor, dt: float) -> torch.Tensor:
-    """ e = exp(-dt/tau_s), the synaptic filter's per-step decay. """
-    return torch.exp(-dt / tau_s)
-
-
-def update_synaptic_current(z: torch.Tensor, r: torch.Tensor, e: torch.Tensor) -> torch.Tensor:
-    """ z_t = e z_{t-1} + (1 - e) r_t, (..., M). """
-    return e * z + (1 - e) * r
+def update_synaptic_current(z: torch.Tensor, r: torch.Tensor,
+                            alpha_s: torch.Tensor) -> torch.Tensor:
+    """ z_t = (1 - alpha_s) z_{t-1} + alpha_s r_t, (..., M). """
+    return (1 - alpha_s) * z + alpha_s * r
 
 
 SYN_LOOKAHEAD_TOL = 1e-12
 
 
-def synaptic_lookahead(e: torch.Tensor, tol: float = SYN_LOOKAHEAD_TOL) -> int:
+def synaptic_lookahead(alpha_s: torch.Tensor, tol: float = SYN_LOOKAHEAD_TOL) -> int:
     """ L_s, the steps of future rates the reverse current needs beyond the point it is read
-    at: the smallest L >= 1 with e^L <= tol for every population, ln(1/tol) tau_s/dt. """
-    e_max = float(torch.as_tensor(e).max())
-    if e_max <= 0.0:
+    at: the smallest L >= 1 with (1 - alpha_s)^L <= tol for every population,
+    ln(1/tol) tau_s/dt. """
+    decay_max = float((1 - torch.as_tensor(alpha_s)).max())
+    if decay_max <= 0.0:
         return 1
-    return max(1, math.ceil(math.log(tol) / math.log(e_max)))
+    return max(1, math.ceil(math.log(tol) / math.log(decay_max)))
 
 
-def reverse_synaptic_current(r: torch.Tensor,   # (..., n) rates r_0 .. r_{n-1}, time LAST
-                             e: torch.Tensor,   # (...) or broadcastable to r[..., 0]
-                             ) -> torch.Tensor: # (..., n) z~_0 .. z~_{n-1}
+def reverse_synaptic_current(r: torch.Tensor,         # (..., n) rates r_0 .. r_{n-1}, time LAST
+                             alpha_s: torch.Tensor,   # (...) or broadcastable to r[..., 0]
+                             ) -> torch.Tensor:       # (..., n) z~_0 .. z~_{n-1}
     """ The reverse synaptic current over a block of stored rates, by the backward recursion
-    z~_t = e z~_{t+1} + (1 - e) r_t, started from z~_n := r_{n-1} past the block's end.
+    z~_t = (1 - alpha_s) z~_{t+1} + alpha_s r_t, started from z~_n := r_{n-1} past the block's
+    end.
 
     That start is exact on a constant rate (z~ = r to round-off) and otherwise wrong by at most
-    e^{n-t} max|r| at t, so a caller keeps only entries with at least synaptic_lookahead steps
-    of rates after them. """
+    (1 - alpha_s)^{n-t} max|r| at t, so a caller keeps only entries with at least
+    synaptic_lookahead steps of rates after them. """
     out = torch.empty_like(r)
     zt = r[..., -1]
     for j in range(r.shape[-1] - 1, -1, -1):
-        zt = update_synaptic_current(zt, r[..., j], e)
+        zt = update_synaptic_current(zt, r[..., j], alpha_s)
         out[..., j] = zt
     return out
 
@@ -249,7 +248,7 @@ def n_abs_bins(t_abs: float | torch.Tensor, dt: float) -> int | torch.Tensor:
     """ Number of leading age bins an absolute refractory period of t_abs blocks. A tensor
     t_abs gives a long tensor of the same shape, each distinct value checked as below.
     "Blocks" is exact: the hazard on those bins is masked to Phi = 0, never floored (see
-    refractory_kernel).
+    reset_term).
 
     round(t_abs/dt) - 1, NOT round(t_abs/dt), and the off-by-one is the whole content of this
     function. A neuron that fires enters bin 0 and is first eligible again one step LATER, so
@@ -293,10 +292,10 @@ def n_abs_bins(t_abs: float | torch.Tensor, dt: float) -> int | torch.Tensor:
     return max(round(ratio) - 1, 0)
 
 
-def refractory_kernel(Q: int, u_r, tau_m, dt: float = 1.0,
-                      t_abs: float | torch.Tensor = 0.0,
-                      device: str | torch.device = 'cpu') -> torch.Tensor:
-    """ The refractory kernel of the standard reset: a hard absolute window on the first
+def reset_term(Q: int, u_r, tau_m, dt: float = 1.0,
+               t_abs: float | torch.Tensor = 0.0,
+               device: str | torch.device = 'cpu') -> torch.Tensor:
+    """ The reset term R of the standard reset: a hard absolute window on the first
     n_abs_bins(t_abs, dt) age bins, then the reset potential u_r relaxing at the MEMBRANE
     rate from the end of the window,
 
@@ -348,7 +347,7 @@ def refractory_kernel(Q: int, u_r, tau_m, dt: float = 1.0,
        t_abs, for that reason.
 
     u_r, tau_m and t_abs may be scalars, or tensors shaped (..., 1) that broadcast against the
-    age axis: RDMNetwork passes (*b, M, 1) and gets every population's kernel, (*b, M, Q), in
+    age axis: RDMNetwork passes (*b, M, 1) and gets every population's reset term, (*b, M, Q), in
     one call; its window mask is RDMNetwork.blocked.
     """
     u_r, tau_m = torch.as_tensor(u_r, device=device), torch.as_tensor(tau_m, device=device)
@@ -361,7 +360,7 @@ def refractory_kernel(Q: int, u_r, tau_m, dt: float = 1.0,
 
 
 # The initial conditions the mean field and the spins share. Both have S = 0 (no input history)
-# and R read off the refractory kernel at each neuron's age, so the mean field's starting state
+# and R read off the reset term at each neuron's age, so the mean field's starting state
 # is exactly the expectation of the spins' one, and fdist(Q) matches p at t = 0.
 #   "silent": every neuron older than any age grid, none firing: all mass in the last bin.
 #   "random": ages uniform on bins 0..K-1, K = random_age_bins(age_max, dt); the ones at age
@@ -389,10 +388,10 @@ def tau2alpha(tau: torch.Tensor, dt: float = 1.0) -> torch.Tensor:
 # older than U = (Q-1)*dt fires at the field of age U, h(U), instead of its own h(u). For
 # u >= U >= t_abs that field error is bounded, term by term:
 #
-#   refractory   |R(u) - R(U)| <= |u_r| e^{-(U-t_abs)/tau_int}          (R relaxes monotonically to 0)
-#   synaptic     |S(u) - S(U)| <= A e^{-(U-t_abs)/tau_int}              (drive_bound below)
+#   reset        |R(u) - R(U)| <= |u_r| e^{-(U-t_abs)/tau_m}          (R relaxes monotonically to 0)
+#   synaptic     |S(u) - S(U)| <= A e^{-(U-t_abs)/tau_m}              (drive_bound below)
 #
-# so |h(u) - h(U)| <= Delta(U) = (|u_r| + A) e^{-(U-t_abs)/tau_int}. The
+# so |h(u) - h(U)| <= Delta(U) = (|u_r| + A) e^{-(U-t_abs)/tau_m}. The
 # synaptic term is clamped at 0 through the window (update_synaptic_term), so it has
 # integrated only the time since the window ended -- (U - t_abs)/dt + 1 bins on the grid, at
 # least the continuum's U - t_abs, which is what keeps the bound free of dt. Every hazard obeys
@@ -412,8 +411,8 @@ def tau2alpha(tau: torch.Tensor, dt: float = 1.0) -> torch.Tensor:
 
 
 def drive_bound(w: torch.Tensor, E: torch.Tensor, t_abs: torch.Tensor,
-                tau_int: torch.Tensor) -> torch.Tensor:
-    """ A^a, (..., M): |S(u) - S(U)| <= A^a e^{-(U - t_abs^a)/tau_int^a} for every pair of
+                tau_m: torch.Tensor) -> torch.Tensor:
+    """ A^a, (..., M): |S(u) - S(U)| <= A^a e^{-(U - t_abs^a)/tau_m^a} for every pair of
     cohorts u >= U >= t_abs^a.
 
     S is clamped at 0 through the target's own window and integrates only from its end (see
@@ -437,26 +436,26 @@ def drive_bound(w: torch.Tensor, E: torch.Tensor, t_abs: torch.Tensor,
     bound is unchanged: the tail applied to z is the eps-weighted average of the tail applied to
     the rate shifted by v, each bounded as above, and eps is non-negative with unit mass. """
     t_abs = torch.as_tensor(t_abs, dtype=w.dtype, device=w.device).expand_as(E)
-    tau = tau_int[..., :, None]                                   # target's synapse, (..., M, 1)
+    tau = tau_m[..., :, None]                                   # target's synapse, (..., M, 1)
     per_spike = 1.0 / (tau * -torch.expm1(-t_abs[..., None, :] / tau))   # (..., M, M_source)
     return E.abs() + torch.where(w != 0, w.abs() * per_spike, 0.0).sum(dim=-1)
 
 
-def field_tail(U, u_r: torch.Tensor, t_abs: torch.Tensor, tau_int: torch.Tensor,
+def field_tail(U, u_r: torch.Tensor, t_abs: torch.Tensor, tau_m: torch.Tensor,
                drive: torch.Tensor) -> torch.Tensor:
-    """ Delta(U) = (|u_r| + A) e^{-(U-t_abs)/tau_int}, (..., M): the largest field error the
+    """ Delta(U) = (|u_r| + A) e^{-(U-t_abs)/tau_m}, (..., M): the largest field error the
     absorbing bin can commit on a cohort older than U (U >= t_abs, in ms). Both terms run on
     the time since the window ended at the membrane rate, R because the reset relaxes from
     there and S because it is clamped until then. """
     x = torch.as_tensor(U - t_abs).clamp_min(0.0)
-    return (u_r.abs() + drive) * torch.exp(-x / tau_int)
+    return (u_r.abs() + drive) * torch.exp(-x / tau_m)
 
 
 def age_window(beta: torch.Tensor, u_r: torch.Tensor, t_abs: torch.Tensor,
-               tau_int: torch.Tensor, drive: torch.Tensor, tol: float) -> torch.Tensor:
+               tau_m: torch.Tensor, drive: torch.Tensor, tol: float) -> torch.Tensor:
     """ The smallest U (ms), per population, with expm1(beta * Delta(U)) <= tol. See the
     section comment for the bound; with one decay rate it is closed form,
-    U = t_abs + tau_int ln((|u_r| + A)/target), or 0 where Delta is below target already. """
+    U = t_abs + tau_m ln((|u_r| + A)/target), or 0 where Delta is below target already. """
     if not (0.0 < tol < 1.0):
         raise ValueError(f"tol must be in (0, 1), got {tol}")
     if not bool(torch.isfinite(drive).all()):
@@ -465,7 +464,7 @@ def age_window(beta: torch.Tensor, u_r: torch.Tensor, t_abs: torch.Tensor,
                          "truncation_error() is then inf, honestly.")
     target = math.log1p(tol) / beta
     amp = u_r.abs() + drive
-    U = t_abs + tau_int * torch.log(amp / target)
+    U = t_abs + tau_m * torch.log(amp / target)
     return torch.where(amp <= target, torch.zeros_like(U), U)
 
 
@@ -488,7 +487,8 @@ def age_density(p: torch.Tensor, dt: float) -> torch.Tensor:
 
 
 def field(S: torch.Tensor, R: torch.Tensor, theta: torch.Tensor) -> torch.Tensor:
-    """ h^a(u) = S^a(u) + R^a(u) - theta^a, (..., M, Q). """
+    """ h^a(u) = V^a(u) - theta^a, (..., M, Q), where V = S + R is the membrane potential:
+    S the integrated input (0 through the dead time), R the reset term (stationary in age). """
     return S + R - theta[..., None]
 
 
@@ -529,16 +529,16 @@ def stationary_rate(fprobs: torch.Tensor, dt: float) -> torch.Tensor:
 
 def advance(p: torch.Tensor, S: torch.Tensor, z: torch.Tensor, I: torch.Tensor,
             fprobs: torch.Tensor, alpha: torch.Tensor, blocked: torch.Tensor,
-            e_s: torch.Tensor, dt: float,
+            alpha_s: torch.Tensor, dt: float,
             ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """ One step along the characteristics, given the input I (..., M) and hazards fprobs
     (..., M, Q) of the CURRENT state, and the absolute window blocked (..., M, Q). Returns
     (m, p, S, z) of the next one, z having taken in the new rate m/dt through the synaptic
-    filter of decay e_s (..., M); nothing is modified in place. """
+    filter of coefficient alpha_s (..., M); nothing is modified in place. """
     m = compute_firing_rate(p, fprobs)
     p_new = update_age_distribution(p, fprobs)
     S_new = update_synaptic_term(S, alpha[..., None], I[..., None], blocked)
-    return m, p_new, S_new, update_synaptic_current(z, rates(m, dt), e_s)
+    return m, p_new, S_new, update_synaptic_current(z, rates(m, dt), alpha_s)
 
 
 # Stationary states

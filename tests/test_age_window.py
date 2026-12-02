@@ -64,7 +64,7 @@ def test_the_window_bounds_the_entropy_production(J, beta):
     ref = RDMIsingModel(**P, tol=1e-8)
     QR, steps = ref.Q, int(300 / dt)
     ref.forward(int(3000 / dt))
-    L_s = eq.synaptic_lookahead(ref.e_s)
+    L_s = eq.synaptic_lookahead(ref.alpha_s)
     ps, Ss, Is, rs = [], [], [], []
     for k in range(steps + QR + 2 * L_s):
         if k < steps:
@@ -75,10 +75,10 @@ def test_the_window_bounds_the_entropy_production(J, beta):
         ref.update()
     I = torch.stack(Is, -1)
     # the reverse input, from the synaptic current recomputed backwards over the rates
-    Ir = ref.w @ eq.reverse_synaptic_current(torch.stack(rs, -1), ref.e_s) + ref.E[..., None]
+    Ir = ref.w @ eq.reverse_synaptic_current(torch.stack(rs, -1), ref.alpha_s) + ref.E[..., None]
 
     def sigma(q):
-        prm = (ref.R[..., :q], ref.blocked[..., :q], ref.alpha_int[..., None], ref.beta[..., None],
+        prm = (ref.R[..., :q], ref.blocked[..., :q], ref.alpha[..., None], ref.beta[..., None],
                ref.theta[..., None], hzd.HAZARDS[ref.hazard], ref.nu0, dt)
         total = 0.0
         for t in range(steps):

@@ -304,7 +304,7 @@ def synaptic_diagonal(I: torch.Tensor,                 # (..., n) inputs I_t .. 
     Chosen over the exponential running sum X_{t+j} - (1-alpha)^j X_t, which needs one more
     (K,) window of state and carries a cancellation of eps/alpha relative at small j (measured
     2e-13 at dt = 1/128, against 6e-15 here; the old recursion's own float64 diagonal is at
-    9e-15). The divisor reaches exp(-U_max/tau_int) at the far end of the window, far from
+    9e-15). The divisor reaches exp(-U_max/tau_m) at the far end of the window, far from
     underflow for any grid the package sizes. """
     n = I.shape[-1]
     I = torch.where(blocked[..., :n], 0.0, I)       # the clamp: blocked ages integrate nothing

@@ -1,4 +1,4 @@
-""" The refractory kernel is the standard reset: dead time, then u_r exp(-(u - t_abs)/tau_m),
+""" The reset term is the standard reset: dead time, then u_r exp(-(u - t_abs)/tau_m),
 the reset potential relaxing at the membrane rate, evaluated at the interspike interval
 u = (n+1)*dt each age bin stands for. """
 
@@ -15,7 +15,7 @@ DTS = [1.0, 0.5, 0.25, 0.2, 0.125, 0.1, 0.05]
 
 
 def _kernel(dt, u_r=U_R, tau=TAU, t_abs=T_ABS):
-    return eq.refractory_kernel(int(20 / dt), u_r, tau, dt=dt, t_abs=t_abs)
+    return eq.reset_term(int(20 / dt), u_r, tau, dt=dt, t_abs=t_abs)
 
 
 @pytest.mark.parametrize("dt", [1.0, 0.2, 0.05])
@@ -54,7 +54,7 @@ def test_reset_to_rest_is_pure_dead_time():
     U = eq.age_window(1.0 * one, 0.0 * one, T_ABS * one, 6.0 * one, 1.0 * one, 1e-6)
     assert bool(torch.isfinite(U).all())
 
-    kw = dict(J=2.0, E=0.5, beta=2.0, theta=1.0, tau_int=6.0, dt=dt, t_abs=T_ABS,
+    kw = dict(J=2.0, E=0.5, beta=2.0, theta=1.0, tau_m=6.0, dt=dt, t_abs=T_ABS,
               hazard="poisson_exact")
     mf = RDMIsingModel(u_r=0.0, **kw)
     assert bool((mf.R == 0.0).all())

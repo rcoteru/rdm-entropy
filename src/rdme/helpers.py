@@ -4,11 +4,38 @@ have to live in a physics module to be shared between scripts. """
 
 from __future__ import annotations
 
+import functools
 import hashlib
+import warnings
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import torch
+
+
+# Renamed parameters
+# ~~~~~~~~~~~~~~~~~~
+#
+# The membrane time constant was tau_int (tau_int_E, tau_int_I) before it took the paper's name
+# tau_m. Old keywords still work, with a DeprecationWarning, and old caches are still found.
+
+TAU_M_RENAMES = {"tau_int": "tau_m", "tau_int_E": "tau_m_E", "tau_int_I": "tau_m_I"}
+
+
+def renamed_kwargs(fn):
+    """ Accept the old keyword names of TAU_M_RENAMES in calls to fn, with a
+    DeprecationWarning. """
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        for old, new in TAU_M_RENAMES.items():
+            if old in kwargs:
+                if new in kwargs:
+                    raise TypeError(f"{fn.__qualname__}() got both {old!r} and {new!r}")
+                warnings.warn(f"{old!r} is deprecated; use {new!r}", DeprecationWarning,
+                              stacklevel=2)
+                kwargs[new] = kwargs.pop(old)
+        return fn(*args, **kwargs)
+    return wrapper
 
 
 def grab_closest_idxs(vector: torch.Tensor, values: Sequence[float]) -> list[int]:
@@ -75,10 +102,28 @@ def cache_path(script: str, key: Mapping, *, tag: str = "",
     read by eye.
 
     What this does NOT catch is a change to the code: the same parameters through a fixed
-    model still hash the same. That is the one case still worth an explicit re-run. """
-    h = hashlib.sha1(repr(_stable(key)).encode()).hexdigest()[:8]
-    name = "_".join(p for p in (script, tag, h) if p)
-    return Path(root) / f"{name}{suffix}"
+    model still hash the same. That is the one case still worth an explicit re-run.
+
+    A run saved before tau_int was renamed tau_m hashed the old name: if no file exists under
+    the current key, the same key with the old names is tried, and that file is returned if it
+    exists. """
+    def path(k):
+        h = hashlib.sha1(repr(_stable(k)).encode()).hexdigest()[:8]
+        return Path(root) / ("_".join(p for p in (script, tag, h) if p) + suffix)
+    new = path(key)
+    if not new.exists():
+        old = path(_legacy_names(key))
+        if old.exists():
+            return old
+    return new
+
+
+def _legacy_names(v):
+    """ v with every mapping key renamed tau_m -> tau_int (TAU_M_RENAMES reversed). """
+    if isinstance(v, Mapping):
+        back = {new: old for old, new in TAU_M_RENAMES.items()}
+        return {back.get(k, k): _legacy_names(x) for k, x in v.items()}
+    return v
 
 
 def save_atomic(obj, path: str | Path) -> None:

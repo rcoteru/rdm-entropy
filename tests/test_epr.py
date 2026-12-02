@@ -108,7 +108,7 @@ def test_the_poisson_reference_carries_the_dt_divergence():
     rate nu0 it converges; sigma, from which the reference cancels, is untouched. """
     raw, ref, rate = [], [], []
     for dt in (0.1, 0.05, 0.025):
-        net = RDMIsingModel(J=2.0, E=0.5, beta=4.0, theta=0.5, tau_int=8.0, u_r=-3.0,
+        net = RDMIsingModel(J=2.0, E=0.5, beta=4.0, theta=0.5, tau_m=8.0, u_r=-3.0,
                             dt=dt, nu0=1.0, t_abs=1.0, hazard="poisson_exact")
         net.forward(int(600 / dt))
         t = net.entropy_trajectory(int(40 / dt), pb=False)

@@ -47,7 +47,7 @@ def test_stationary_rate_is_the_untruncated_renewal_rate():
 
 @pytest.mark.parametrize("build", [
     lambda: RDMWilsonCowan(**SETTLED, dt=0.2, hazard="poisson_exact"),      # M = 2, Newton
-    lambda: RDMIsingModel(J=30.0, E=0.2, beta=15.0, theta=1.0, tau_int=20.0, u_r=0.0,
+    lambda: RDMIsingModel(J=30.0, E=0.2, beta=15.0, theta=1.0, tau_m=20.0, u_r=0.0,
                           dt=0.2, hazard="poisson_exact", t_abs=0.0,
                           Q=461),  # 5 roots; no dead time, so no bounded window: Q by hand
 ], ids=["wilson-cowan", "ising-multistable"])
@@ -84,7 +84,7 @@ def test_stationary_rate_matches_the_dynamics_at_a_fixed_point():
 def _free_run(x, dt, *, nu0=1.0, t_abs=1.0, tol=1e-4, eq_ms=80.0, rec_ms=40.0):
     """ Time-averaged rate: the hard window makes the age distribution ring with period
     t_abs, so one instant of rates() is not the stationary rate. """
-    net = RDMIsingModel(J=0.0, E=0.0, beta=1.0, theta=-x, tau_int=1.0, u_r=0.0,
+    net = RDMIsingModel(J=0.0, E=0.0, beta=1.0, theta=-x, tau_m=1.0, u_r=0.0,
                         dt=dt, nu0=nu0, t_abs=t_abs, hazard="poisson_exact",
                         tol=tol)
     net.forward(int(eq_ms / dt))

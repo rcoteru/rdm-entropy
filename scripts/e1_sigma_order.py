@@ -19,19 +19,19 @@ from rdme.mean_field import RDMIsingModel
 # Fig. 3 neuron; J_H = 276.64 at E = 15 mV, 139.34 at E = 30 mV), plus E = 30 at 1.25 J_H
 POINTS = {
     "E1-15-onset":  dict(J=304.31, E=15.0, beta=0.5, theta=15.0,     # 1.1 J_H
-                         tau_int=20.0, u_r=0.0, tau_s=3.0,
+                         tau_m=20.0, u_r=0.0, tau_s=3.0,
                          nu0=0.01, t_abs=4.0),
     "E1-30-onset":  dict(J=153.27, E=30.0, beta=0.5, theta=15.0,     # 1.1 J_H
-                         tau_int=20.0, u_r=0.0, tau_s=3.0,
+                         tau_m=20.0, u_r=0.0, tau_s=3.0,
                          nu0=0.01, t_abs=4.0),
     "E1-15-strong": dict(J=553.29, E=15.0, beta=0.5, theta=15.0,     # 2 J_H
-                         tau_int=20.0, u_r=0.0, tau_s=3.0,
+                         tau_m=20.0, u_r=0.0, tau_s=3.0,
                          nu0=0.01, t_abs=4.0),
     "E1-30-strong": dict(J=278.68, E=30.0, beta=0.5, theta=15.0,     # 2 J_H
-                         tau_int=20.0, u_r=0.0, tau_s=3.0,
+                         tau_m=20.0, u_r=0.0, tau_s=3.0,
                          nu0=0.01, t_abs=4.0),
     "E30-1.25JH":   dict(J=174.17, E=30.0, beta=0.5, theta=15.0,     # 1.25 J_H
-                         tau_int=20.0, u_r=0.0, tau_s=3.0,
+                         tau_m=20.0, u_r=0.0, tau_s=3.0,
                          nu0=0.01, t_abs=4.0),
 }
 

@@ -52,7 +52,7 @@ def test_ising_points_are_the_batch_elementwise():
     outer-product batch does, in flat order, with a (B,) batch axis. """
     import torch
     from rdme.mean_field import RDMIsingModelPoints
-    kw = dict(beta=6.0, theta=0.5, tau_int=15.0, u_r=-15.0, dt=0.2,
+    kw = dict(beta=6.0, theta=0.5, tau_m=15.0, u_r=-15.0, dt=0.2,
               hazard="poisson_exact")
     J, E = torch.tensor([1.0, 17.0]), torch.tensor([0.0, 0.3])
     grid = RDMIsingModelBatch(J, E, **kw).trajectory(50, pb=False)["m"]          # (2, 2, T, 1)

@@ -8,7 +8,7 @@ import pytest
 import torch
 
 # The single-population (Ising) system, with no J: J is the axis it is studied along.
-S1: dict[str, Any] = {"E": 0.0, "beta": 6.0, "theta": 0.5, "tau_int": 15.0, "u_r": -15.0,
+S1: dict[str, Any] = {"E": 0.0, "beta": 6.0, "theta": 0.5, "tau_m": 15.0, "u_r": -15.0,
                       "tau_s": 3.0, "nu0": 1.0, "t_abs": 1.0}
 
 # Two-population Wilson-Cowan cell. From its default start it rings for a long transient before
@@ -16,7 +16,7 @@ S1: dict[str, Any] = {"E": 0.0, "beta": 6.0, "theta": 0.5, "tau_int": 15.0, "u_r
 # age grids short.
 WC: dict[str, Any] = {"E_ratio": 0.8, "w_EE": 3.67, "w_EI": 15.910, "w_IE": -7.955, "w_II": -2.50,
       "E_exc": 1.16, "E_inh": 1.16, "beta_E": 30.0, "beta_I": 30.0, "theta_E": 1.0, "theta_I": 1.0,
-      "tau_int_E": 6.0, "tau_int_I": 8.0, "u_r_E": -0.5, "u_r_I": 0.0,
+      "tau_m_E": 6.0, "tau_m_I": 8.0, "u_r_E": -0.5, "u_r_I": 0.0,
       "tau_s_E": 3.0, "tau_s_I": 6.0}
 
 # The same cell moved onto a stable fixed point.

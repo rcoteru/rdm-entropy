@@ -25,6 +25,7 @@ import tqdm
 
 import rdme.equations as eq
 import rdme.hazards as hzd
+import rdme.helpers as hlp
 import rdme.stability as stab
 from rdme import epr
 
@@ -107,17 +108,17 @@ class RDMNetwork:
     p: torch.Tensor           # (*b, M, Q) age MASS per population, sums to 1; density p/dt
     S: torch.Tensor           # (*b, M, Q) synaptic term
     z: torch.Tensor           # (*b, M) synaptic current: the filtered rate, 1/ms
-    R: torch.Tensor           # (*b, M, Q) refractory kernel, relative part (see blocked)
+    R: torch.Tensor           # (*b, M, Q) reset term, relative part (see blocked)
     blocked: torch.Tensor     # (*b, M, Q) bool, the absolute window: Phi = 0 exactly there
 
     E: torch.Tensor           # (*b, M) external drive
     beta: torch.Tensor        # (*b, M) gain
     theta: torch.Tensor       # (*b, M) threshold
-    tau_int: torch.Tensor     # (*b, M) membrane (integration) time constant (ms)
+    tau_m: torch.Tensor       # (*b, M) membrane (integration) time constant (ms)
+    alpha: torch.Tensor       # (*b, M) 1 - exp(-dt/tau_m)
     u_r: torch.Tensor         # (*b, M) reset potential, mV from rest
     tau_s: torch.Tensor       # (*b, M) synaptic time constant of each SOURCE population (ms)
-    alpha_int: torch.Tensor   # (*b, M) 1 - exp(-dt/tau_int)
-    e_s: torch.Tensor         # (*b, M) exp(-dt/tau_s), the synaptic filter's decay
+    alpha_s: torch.Tensor     # (*b, M) 1 - exp(-dt/tau_s), the synaptic filter's coefficient
 
     device: str
     N_ratios: torch.Tensor    # (M,) population size fractions
@@ -128,13 +129,14 @@ class RDMNetwork:
     # Construction
     # ~~~~~~~~~~~~
 
+    @hlp.renamed_kwargs
     def __init__(self, M: int,
                  w: torch.Tensor,
                  N: list[int],
                  E: torch.Tensor | list[float],
                  beta: torch.Tensor | list[float],
                  theta: torch.Tensor | list[float],
-                 tau_int: torch.Tensor | list[float],
+                 tau_m: torch.Tensor | list[float],
                  *,
                  u_r: torch.Tensor | list[float],
                  tau_s: torch.Tensor | list[float],
@@ -150,13 +152,13 @@ class RDMNetwork:
                  grid_axes: dict[str, torch.Tensor] | None = None,
                  device: str = 'cpu',
                  dtype: torch.dtype = torch.float64) -> None:
-        """ w is (M, M) for one system or (B, M, M) for a batch; E, beta, theta, tau_int,
+        """ w is (M, M) for one system or (B, M, M) for a batch; E, beta, theta, tau_m,
         u_r, tau_s are then (M,) (a length-M list will do) or (B, M). N is a plain length-M
         list shared by the batch: population sizes are structural, not swept.
 
         The neuron is the GIF without adaptation: after the dead time the potential restarts
-        from the reset u_r (mV from rest) and relaxes at the membrane rate 1/tau_int
-        (equations.refractory_kernel), and population b's rate reaches every target through an
+        from the reset u_r (mV from rest) and relaxes at the membrane rate 1/tau_m
+        (equations.reset_term), and population b's rate reaches every target through an
         exponential synapse of time constant tau_s^b (equations, "The synaptic current"). u_r
         and tau_s are keyword-only and required here, since only the caller knows which
         population is excitatory; the factories default them to u_r = 0 and tau_s = 3 ms (E),
@@ -172,8 +174,8 @@ class RDMNetwork:
         default to. hazard is required for the same reason. dt and nu0 are scalars shared by a
         batch (see hazards.resolve_timesteps); nu0 is the rate unit, 1 ms^-1.
 
-        t_abs is the physical dead time in ms, a parameter of each population's refractory
-        kernel like u_r: (M,) or (B, M), or a scalar for all of them. It defaults
+        t_abs is the physical dead time in ms, a parameter of each population's reset
+        term like u_r: (M,) or (B, M), or a scalar for all of them. It defaults
         to 1 ms -- under an exponential hazard the only thing that bounds the realised rate, at
         1/t_abs. Pass t_abs=0.0 for no rate ceiling, which has to be asked for explicitly. dt
         must divide every t_abs (equations.n_abs_bins), so that no window moves with the step.
@@ -208,7 +210,7 @@ class RDMNetwork:
         self.N = N
         self.w = w.to(device=device, dtype=dtype)
 
-        for name, val in [("E", E), ("beta", beta), ("theta", theta), ("tau_int", tau_int),
+        for name, val in [("E", E), ("beta", beta), ("theta", theta), ("tau_m", tau_m),
                           ("u_r", u_r), ("tau_s", tau_s)]:
             t = torch.as_tensor(val, dtype=dtype, device=device)
             assert t.shape == lead + (M,), f"{name} must have shape {lead + (M,)}"
@@ -222,14 +224,14 @@ class RDMNetwork:
 
         self.N_ratios = torch.as_tensor(N, dtype=dtype, device=device)
         self.N_ratios = self.N_ratios / self.N_ratios.sum()
-        self.alpha_int = eq.tau2alpha(self.tau_int, dt)
-        self.e_s = eq.synaptic_decay(self.tau_s, dt)
+        self.alpha = eq.tau2alpha(self.tau_m, dt)
+        self.alpha_s = eq.tau2alpha(self.tau_s, dt)
 
         self.n_abs = eq.n_abs_bins(self.t_abs, self.dt)
         self.tol = tol
-        self.drive = eq.drive_bound(self.w, self.E, self.t_abs, self.tau_int)
+        self.drive = eq.drive_bound(self.w, self.E, self.t_abs, self.tau_m)
         if Q is None:
-            U = eq.age_window(self.beta, self.u_r, self.t_abs, self.tau_int, self.drive, tol)
+            U = eq.age_window(self.beta, self.u_r, self.t_abs, self.tau_m, self.drive, tol)
             Q = max(math.ceil(U.max().item() / dt) + 1, int(self.n_abs.max()) + 1, 2)
         assert isinstance(Q, int) and Q > 0, f"Q must be a positive int, got {Q!r}"
         if Q <= int(self.n_abs.max()):
@@ -238,10 +240,10 @@ class RDMNetwork:
                              f"({int(self.n_abs.max())} blocked bins); need Q > n_abs.")
         self.Q = Q
         # the standard reset: u_r relaxing at the membrane rate from the end of the window
-        self.R = eq.refractory_kernel(Q, self.u_r[..., None], self.tau_int[..., None], dt=dt,
-                                      t_abs=self.t_abs[..., None], device=device)
+        self.R = eq.reset_term(Q, self.u_r[..., None], self.tau_m[..., None], dt=dt,
+                               t_abs=self.t_abs[..., None], device=device)
         # the absolute window, as a mask on the hazard rather than a field value: see
-        # equations.refractory_kernel
+        # equations.reset_term
         self.blocked = torch.arange(Q, device=device) < self.n_abs[..., None]
 
         # silent: all age mass in the oldest bin; random: uniform on the first K bins, any
@@ -268,13 +270,13 @@ class RDMNetwork:
         return self.batch_shape[0] if self.batch_shape else None
 
     # every tensor with the batch axis leading: what select() slices
-    _PER_SYSTEM = ("w", "E", "beta", "theta", "tau_int", "u_r", "tau_s", "alpha_int", "e_s",
+    _PER_SYSTEM = ("w", "E", "beta", "theta", "tau_m", "u_r", "tau_s", "alpha", "alpha_s",
                    "t_abs", "n_abs", "R", "blocked", "p", "S", "z", "m")
 
     def select(self, b: int) -> RDMNetwork:
         """ Batch element b as a standalone single system (no leading axis).
 
-        Sliced rather than rebuilt, so Q and the refractory kernels are *copied*: a batch
+        Sliced rather than rebuilt, so Q and the reset terms are *copied*: a batch
         sizes one Q from its slowest member, and re-deriving it for one element would
         silently give it a different age grid. The state comes along, so the selected model
         sits exactly where the batch does. """
@@ -341,7 +343,7 @@ class RDMNetwork:
         worst case. At or below tol whenever Q came from tol; with an explicit Q it is what that
         grid costs. It bounds the error made per step, not its consequence for a long-time
         statistic. """
-        delta = eq.field_tail((self.Q - 1) * self.dt, self.u_r, self.t_abs, self.tau_int,
+        delta = eq.field_tail((self.Q - 1) * self.dt, self.u_r, self.t_abs, self.tau_m,
                               self.drive)
         return eq.truncation_error(self.p, self.firing_prob(), self.beta, delta)
 
@@ -353,7 +355,9 @@ class RDMNetwork:
 
     @torch.inference_mode()
     def field(self) -> torch.Tensor:
-        """ h^a(u) = S^a(u) + R^a(u) - theta^a, (*b, M, Q). """
+        """ h^a(u) = V^a(u) - theta^a, (*b, M, Q), where V = S + R is the membrane potential:
+        S the integrated input (0 through the dead time), R the reset term (stationary in
+        age). """
         return eq.field(self.S, self.R, self.theta)
 
     @torch.inference_mode()
@@ -389,7 +393,7 @@ class RDMNetwork:
     # ~~~~~~~~~~~~
 
     def _fp_args(self) -> tuple:
-        return (self.w, self.E, self.alpha_int, self.beta, self.theta, self.R, self.blocked,
+        return (self.w, self.E, self.alpha, self.beta, self.theta, self.R, self.blocked,
                 hzd.HAZARDS[self.hazard], self.nu0, self.dt)
 
     def fp_residual(self, m: torch.Tensor) -> torch.Tensor:
@@ -481,7 +485,7 @@ class RDMNetwork:
         B = math.prod(lead)
 
         def rep(t): return t.reshape((B,) + t.shape[len(lead):]).repeat_interleave(K, dim=0)
-        params = (rep(self.w), rep(self.E), rep(self.alpha_int), rep(self.beta),
+        params = (rep(self.w), rep(self.E), rep(self.alpha), rep(self.beta),
                   rep(self.theta), rep(self.R), rep(self.blocked))
         m0 = guesses.repeat(B, 1)                                    # (B*K, M)
 
@@ -519,8 +523,8 @@ class RDMNetwork:
         p, S, z = self.unflatten_state(x)
         I = eq.compute_total_input(z, self.w, self.E)
         fprobs = self._per_age(hzd.HAZARDS[self.hazard].phi, eq.field(S, self.R, self.theta))
-        _, p_new, S_new, z_new = eq.advance(p, S, z, I, fprobs, self.alpha_int, self.blocked,
-                                            self.e_s, self.dt)
+        _, p_new, S_new, z_new = eq.advance(p, S, z, I, fprobs, self.alpha, self.blocked,
+                                            self.alpha_s, self.dt)
         return self.flatten_state(p_new, S_new, z_new)
 
     def leading_modes(self, m: torch.Tensor, **kwargs) -> dict:
@@ -551,7 +555,7 @@ class RDMNetwork:
         I      = self.total_input()     # from the OLD synaptic current
         fprobs = self.firing_prob()     # from the OLD S/R
         self.m, self.p, self.S, self.z = eq.advance(self.p, self.S, self.z, I, fprobs,
-                                                    self.alpha_int, self.blocked, self.e_s,
+                                                    self.alpha, self.blocked, self.alpha_s,
                                                     self.dt)
         if self.B is None:
             eq.check_age_normalization(self.p)
@@ -611,7 +615,7 @@ class RDMNetwork:
 
         The reverse field needs the REVERSE input Q - 1 steps into the future, and the reverse
         input there (the synaptic current recomputed on the reversed path, equations "The
-        synaptic current") needs the rates a further L_s = equations.synaptic_lookahead(e_s)
+        synaptic current") needs the rates a further L_s = equations.synaptic_lookahead(alpha_s)
         steps on. So the observer lags the model by Q - 1 + L_s steps, give or take a block:
         the reverse current is computed by the backward recursion over blocks of 2 L_s stored
         rates, keeping the first L_s of each. Each observer step is fed the model's S (its last
@@ -641,14 +645,14 @@ class RDMNetwork:
         marginal p_t and synaptic term S_t. """
         M, Q, lead = self.M, self.Q, self.batch_shape
         ok = self._out_device_kwargs()
-        L_s = eq.synaptic_lookahead(self.e_s)
+        L_s = eq.synaptic_lookahead(self.alpha_s)
 
         out = {k: torch.zeros(lead + (T, M), **ok) for k in ("m", "sigma", "H_fwd", "H_rev")}
 
         p0, S0 = self.p.clone(), self.S.clone()
         I_hist, Ir_hist = [], []                    # I_0 .. I_{Q-2} and I~ alike: init only
         state, z_end = None, None
-        prm = (self.R, self.blocked, self.alpha_int[..., None], self.beta[..., None], self.theta[..., None],
+        prm = (self.R, self.blocked, self.alpha[..., None], self.beta[..., None], self.theta[..., None],
                hzd.HAZARDS[self.hazard], self.nu0, self.dt)
 
         # The observer is fed model time tau once its reverse input exists, and reports
@@ -687,7 +691,7 @@ class RDMNetwork:
                 continue
             # backward pass over the block; its first L_s entries have L_s steps of future
             # rates behind them, enough for the reverse current to tolerance
-            zr = eq.reverse_synaptic_current(torch.stack(rates, dim=-1), self.e_s)
+            zr = eq.reverse_synaptic_current(torch.stack(rates, dim=-1), self.alpha_s)
             for j in range(L_s):
                 I, S_edge = pending.popleft()
                 if n_fed < total:
@@ -717,19 +721,21 @@ class RDMNetwork:
 # One system takes scalars and builds an unbatched network; the *Batch / *Points factories
 # build a batch. J and every w are in physical units: pass J, never J/dt.
 
-def RDMIsingModel(J: float, E: float, beta: float, theta: float, tau_int: float,
+@hlp.renamed_kwargs
+def RDMIsingModel(J: float, E: float, beta: float, theta: float, tau_m: float,
                   *, u_r: float = 0.0, tau_s: float = 3.0, dt: float, hazard: str,
                   nu0: float = 1.0, t_abs: float = 1.0, Q: int | None = None,
                   tol: float = 1e-2, ic: str = "silent", age_max: float = 25.0,
                   device: str = 'cpu', dtype: torch.dtype = torch.float64) -> RDMNetwork:
     """ One single-population (M=1) network. tau_s defaults to the excitatory 3 ms. """
     return RDMNetwork(M=1, w=torch.tensor([[J]], dtype=dtype), N=[1000], E=[E], beta=[beta], theta=[theta],
-                      tau_int=[tau_int], u_r=[u_r], tau_s=[tau_s],
+                      tau_m=[tau_m], u_r=[u_r], tau_s=[tau_s],
                       dt=dt, nu0=nu0, hazard=hazard, t_abs=[t_abs], Q=Q, tol=tol,
                       ic=ic, age_max=age_max, device=device, dtype=dtype)
 
 
-def RDMIsingModelBatch(J, E, beta, theta, tau_int, *, u_r=0.0, tau_s=3.0,
+@hlp.renamed_kwargs
+def RDMIsingModelBatch(J, E, beta, theta, tau_m, *, u_r=0.0, tau_s=3.0,
                        dt: float, hazard: str, nu0: float = 1.0,
                        t_abs: float | torch.Tensor = 1.0,
                        Q: int | None = None, tol: float = 1e-2,
@@ -741,17 +747,18 @@ def RDMIsingModelBatch(J, E, beta, theta, tau_int, *, u_r=0.0, tau_s=3.0,
     that is dropped again on output; the result always has a batch axis, even if B = 1.
     t_abs, u_r and tau_s are model parameters like the others and may be swept too. """
     flat, grid_shape, axes = flatten_param_grid(
-        {"J": J, "E": E, "beta": beta, "theta": theta, "tau_int": tau_int,
+        {"J": J, "E": E, "beta": beta, "theta": theta, "tau_m": tau_m,
          "u_r": u_r, "tau_s": tau_s, "t_abs": t_abs}, device=device, dtype=dtype)
     col = lambda k: flat[k].unsqueeze(-1)                         # (B, 1)
     return RDMNetwork(
         M=1, w=flat["J"].reshape(-1, 1, 1), N=[1000], E=col("E"), beta=col("beta"),
-        theta=col("theta"), tau_int=col("tau_int"), u_r=col("u_r"), tau_s=col("tau_s"),
+        theta=col("theta"), tau_m=col("tau_m"), u_r=col("u_r"), tau_s=col("tau_s"),
         dt=dt, nu0=nu0, hazard=hazard, t_abs=col("t_abs"), Q=Q, tol=tol,
         ic=ic, age_max=age_max, grid_shape=grid_shape, grid_axes=axes, device=device, dtype=dtype)
 
 
-def RDMIsingModelPoints(J, E, beta, theta, tau_int, *, u_r=0.0, tau_s=3.0,
+@hlp.renamed_kwargs
+def RDMIsingModelPoints(J, E, beta, theta, tau_m, *, u_r=0.0, tau_s=3.0,
                         dt: float, hazard: str, nu0: float = 1.0,
                         t_abs: float | torch.Tensor = 1.0,
                         Q: int | None = None, tol: float = 1e-2,
@@ -762,19 +769,20 @@ def RDMIsingModelPoints(J, E, beta, theta, tau_int, *, u_r=0.0, tau_s=3.0,
     the longest parameter, the rest are scalars or of that length, and outputs keep the flat
     (B,) batch axis. For a map whose cells are tiled or reordered by the caller. """
     flat = _point_columns("RDMIsingModelPoints",
-                          {"J": J, "E": E, "beta": beta, "theta": theta, "tau_int": tau_int,
+                          {"J": J, "E": E, "beta": beta, "theta": theta, "tau_m": tau_m,
                            "u_r": u_r, "tau_s": tau_s, "t_abs": t_abs}, device, dtype)
     col = lambda k: flat[k].unsqueeze(-1)                         # (B, 1)
     return RDMNetwork(
         M=1, w=flat["J"].reshape(-1, 1, 1), N=[1000], E=col("E"), beta=col("beta"),
-        theta=col("theta"), tau_int=col("tau_int"), u_r=col("u_r"), tau_s=col("tau_s"),
+        theta=col("theta"), tau_m=col("tau_m"), u_r=col("u_r"), tau_s=col("tau_s"),
         dt=dt, nu0=nu0, hazard=hazard, t_abs=col("t_abs"), Q=Q, tol=tol,
         ic=ic, age_max=age_max, device=device, dtype=dtype)
 
 
+@hlp.renamed_kwargs
 def RDMWilsonCowan(E_ratio: float, w_EE: float, w_EI: float, w_IE: float, w_II: float,
                    E_exc: float, E_inh: float, beta_E: float, beta_I: float,
-                   theta_E: float, theta_I: float, tau_int_E: float, tau_int_I: float,
+                   theta_E: float, theta_I: float, tau_m_E: float, tau_m_I: float,
                    *, u_r_E: float = 0.0, u_r_I: float = 0.0,
                    tau_s_E: float = 3.0, tau_s_I: float = 6.0,
                    dt: float, hazard: str, nu0: float = 1.0, t_abs: float = 1.0,
@@ -789,7 +797,7 @@ def RDMWilsonCowan(E_ratio: float, w_EE: float, w_EI: float, w_IE: float, w_II: 
     w = torch.tensor([[w_EE, w_IE],
                       [w_EI, w_II]], dtype=dtype)
     return RDMNetwork(M=2, w=w, N=[N_E, 1000 - N_E], E=[E_exc, E_inh], beta=[beta_E, beta_I],
-                      theta=[theta_E, theta_I], tau_int=[tau_int_E, tau_int_I],
+                      theta=[theta_E, theta_I], tau_m=[tau_m_E, tau_m_I],
                       u_r=[u_r_E, u_r_I], tau_s=[tau_s_E, tau_s_I],
                       dt=dt, nu0=nu0, hazard=hazard, t_abs=[t_abs, t_abs], Q=Q, tol=tol,
                       ic=ic, age_max=age_max, device=device, dtype=dtype)
@@ -811,18 +819,19 @@ def _wilson_cowan_from_flat(flat: dict[str, torch.Tensor], E_ratio: float, dt: f
     return RDMNetwork(
         M=2, w=w, N=[N_E, 1000 - N_E],
         E=two("E_exc", "E_inh"), beta=two("beta_E", "beta_I"),
-        theta=two("theta_E", "theta_I"), tau_int=two("tau_int_E", "tau_int_I"),
+        theta=two("theta_E", "theta_I"), tau_m=two("tau_m_E", "tau_m_I"),
         u_r=two("u_r_E", "u_r_I"), tau_s=two("tau_s_E", "tau_s_I"),
         dt=dt, nu0=nu0, hazard=hazard, t_abs=two("t_abs", "t_abs"), Q=Q, tol=tol,
         ic=ic, age_max=age_max, grid_shape=grid_shape, grid_axes=grid_axes, device=device, dtype=w.dtype)
 
 
 _WC_NAMES = ["w_EE", "w_EI", "w_IE", "w_II", "E_exc", "E_inh", "beta_E", "beta_I",
-             "theta_E", "theta_I", "tau_int_E", "tau_int_I"]
+             "theta_E", "theta_I", "tau_m_E", "tau_m_I"]
 
 
+@hlp.renamed_kwargs
 def RDMWilsonCowanBatch(E_ratio, w_EE, w_EI, w_IE, w_II, E_exc, E_inh, beta_E, beta_I,
-                        theta_E, theta_I, tau_int_E, tau_int_I, *,
+                        theta_E, theta_I, tau_m_E, tau_m_I, *,
                         u_r_E=0.0, u_r_I=0.0, tau_s_E=3.0, tau_s_I=6.0, dt: float, hazard: str,
                         nu0: float = 1.0, t_abs: float | torch.Tensor = 1.0,
                         Q: int | None = None, tol: float = 1e-2,
@@ -833,15 +842,16 @@ def RDMWilsonCowanBatch(E_ratio, w_EE, w_EI, w_IE, w_II, E_exc, E_inh, beta_E, b
     output. E_ratio is structural (it sets the population sizes) and stays a scalar. t_abs,
     the dead time of both populations, may be swept like the rest, as may u_r_X and tau_s_X. """
     vals = dict(zip(_WC_NAMES, [w_EE, w_EI, w_IE, w_II, E_exc, E_inh, beta_E, beta_I,
-                                theta_E, theta_I, tau_int_E, tau_int_I])) | {
+                                theta_E, theta_I, tau_m_E, tau_m_I])) | {
         "u_r_E": u_r_E, "u_r_I": u_r_I, "tau_s_E": tau_s_E, "tau_s_I": tau_s_I, "t_abs": t_abs}
     flat, grid_shape, axes = flatten_param_grid(vals, device=device, dtype=dtype)
     return _wilson_cowan_from_flat(flat, E_ratio, dt, nu0, hazard, Q, tol, ic, age_max,
                                    grid_shape, axes, device)
 
 
+@hlp.renamed_kwargs
 def RDMWilsonCowanPoints(E_ratio, w_EE, w_EI, w_IE, w_II, E_exc, E_inh, beta_E, beta_I,
-                         theta_E, theta_I, tau_int_E, tau_int_I, *,
+                         theta_E, theta_I, tau_m_E, tau_m_I, *,
                          u_r_E=0.0, u_r_I=0.0, tau_s_E=3.0, tau_s_I=6.0, dt: float, hazard: str,
                          nu0: float = 1.0, t_abs: float | torch.Tensor = 1.0,
                          Q: int | None = None,
@@ -858,7 +868,7 @@ def RDMWilsonCowanPoints(E_ratio, w_EE, w_EI, w_IE, w_II, E_exc, E_inh, beta_E, 
     broadcast. grid_shape/grid_axes are passed straight through: only the caller knows which
     search axes the flat batch came from. """
     vals = dict(zip(_WC_NAMES, [w_EE, w_EI, w_IE, w_II, E_exc, E_inh, beta_E, beta_I,
-                                theta_E, theta_I, tau_int_E, tau_int_I])) | {
+                                theta_E, theta_I, tau_m_E, tau_m_I])) | {
         "u_r_E": u_r_E, "u_r_I": u_r_I, "tau_s_E": tau_s_E, "tau_s_I": tau_s_I, "t_abs": t_abs}
     flat = _point_columns("RDMWilsonCowanPoints", vals, device, dtype)
     return _wilson_cowan_from_flat(flat, E_ratio, dt, nu0, hazard, Q, tol, ic, age_max,
