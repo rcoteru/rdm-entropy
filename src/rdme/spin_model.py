@@ -102,8 +102,8 @@ class SpinModel:
         self.theta, self.beta = theta, beta
         self.Nm = Nm
         
-        alpha = eq.tau2alpha(tau_m, dt)
-        self.tau_m, self.alpha = tau_m, alpha
+        alpha_m = eq.tau2alpha(tau_m, dt)
+        self.tau_m, self.alpha_m = tau_m, alpha_m
         self.u_r, self.tau_s = u_r, tau_s
         self.alpha_s = eq.tau2alpha(tau_s, dt)
         
@@ -116,13 +116,13 @@ class SpinModel:
         self.pop_sizes = [int(k) for k in Nm.tolist()]
 
         # Expand population-level parameters to network level, (N,)
-        self.alpha_net = self.alpha[self.pop_idx]
+        self.alpha_m_net = self.alpha_m[self.pop_idx]
         # R just after a spike (age 0): the standard reset. Same convention as
         # equations.reset_term, which evaluates age n at u = (n+1)*dt: R holds at u_r
         # through the dead time and relaxes at the membrane rate only once age exceeds n_abs,
         # so the first eligible age carries exactly u_r. With t_abs = 0 there is no hold, and
         # age 0 already sits one step into the decay.
-        R_reset = u_r * (1 - self.alpha) if t_abs == 0 else u_r
+        R_reset = u_r * (1 - self.alpha_m) if t_abs == 0 else u_r
         self.R_reset_net = R_reset[self.pop_idx]
         self.theta_net = self.theta[self.pop_idx]
         self.beta_net = self.beta[self.pop_idx]
@@ -354,13 +354,13 @@ class SpinModel:
         
         # update field for next time step: integrate I, reset neurons that just fired and hold
         # S at 0 through the absolute window (clamped; self.n is already the new age here)
-        self.S = (self.alpha_net * I + (1 - self.alpha_net) * self.S).masked_fill_(
+        self.S = (self.alpha_m_net * I + (1 - self.alpha_m_net) * self.S).masked_fill_(
             self.clamped(self.n), 0)
 
         # update the reset term for next time step: reset if fired, else hold through the
         # dead time and decay after it (self.n is already the new age here)
         self.R = torch.where(fired, self.R_reset_net,
-                             torch.where(self.n > self.n_abs, (1 - self.alpha_net) * self.R, self.R))
+                             torch.where(self.n > self.n_abs, (1 - self.alpha_m_net) * self.R, self.R))
 
         # the synaptic current takes in the new spikes' rate
         self.z = eq.update_synaptic_current(self.z, self.rates(), self.alpha_s)
@@ -546,11 +546,11 @@ class SpinModel:
             I_rev = (z_rev @ self.w.T.double() + self.E.double()).float()[..., self.pop_idx]
             fired_t = s_trj[t] == 1
             n_rev[t] = (n_rev[t + 1] + 1).masked_fill_(fired_t, 0)
-            S_rev[t] = ((1 - self.alpha_net) * S_rev[t + 1]
-                        + self.alpha_net * I_rev).masked_fill_(self.clamped(n_rev[t]), 0)
+            S_rev[t] = ((1 - self.alpha_m_net) * S_rev[t + 1]
+                        + self.alpha_m_net * I_rev).masked_fill_(self.clamped(n_rev[t]), 0)
             R_rev[t] = torch.where(fired_t, self.R_reset_net,
                                    torch.where(n_rev[t] > self.n_abs,
-                                               (1 - self.alpha_net) * R_rev[t + 1], R_rev[t + 1]))
+                                               (1 - self.alpha_m_net) * R_rev[t + 1], R_rev[t + 1]))
 
         hf = self.beta_net * (S_fwd + R_fwd - self.theta_net)
         hr = self.beta_net * (S_rev + R_rev - self.theta_net)
@@ -689,12 +689,12 @@ class SpinModel:
                 fired = s_win[t].bool()
                 a_rev.add_(1)
                 a_rev.masked_fill_(fired, 0)
-                h_rev.mul_(1.0 - self.alpha_net).addcmul_(I_rev[..., self.pop_idx],
-                                                          self.alpha_net)
+                h_rev.mul_(1.0 - self.alpha_m_net).addcmul_(I_rev[..., self.pop_idx],
+                                                          self.alpha_m_net)
                 h_rev.masked_fill_(self.clamped(a_rev), 0.0)
                 x_rev = torch.where(fired, self.R_reset_net,
                                     torch.where(a_rev > self.n_abs,
-                                                (1.0 - self.alpha_net) * x_rev, x_rev))
+                                                (1.0 - self.alpha_m_net) * x_rev, x_rev))
 
                 # h_rev/x_rev now hold the reverse field at window index t, which is
                 # the one that emits s[t-1] -- so it pairs with the bond (t-1, t)

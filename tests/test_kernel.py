@@ -27,7 +27,7 @@ def test_first_eligible_bin_is_the_reset(dt):
 
 @pytest.mark.parametrize("dt", [0.5, 0.25, 0.1])
 def test_kernel_decays_at_the_membrane_rate_from_the_window_end(dt):
-    """ R_n = u_r (1 - alpha)^(n - n_abs) for n >= n_abs, alpha = 1 - exp(-dt/tau_m). """
+    """ R_n = u_r (1 - alpha_m)^(n - n_abs) for n >= n_abs, alpha_m = 1 - exp(-dt/tau_m). """
     R = _kernel(dt)
     n_abs = eq.n_abs_bins(T_ABS, dt)
     alpha = 1 - math.exp(-dt / TAU)

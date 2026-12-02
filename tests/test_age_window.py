@@ -78,7 +78,7 @@ def test_the_window_bounds_the_entropy_production(J, beta):
     Ir = ref.w @ eq.reverse_synaptic_current(torch.stack(rs, -1), ref.alpha_s) + ref.E[..., None]
 
     def sigma(q):
-        prm = (ref.R[..., :q], ref.blocked[..., :q], ref.alpha[..., None], ref.beta[..., None],
+        prm = (ref.R[..., :q], ref.blocked[..., :q], ref.alpha_m[..., None], ref.beta[..., None],
                ref.theta[..., None], hzd.HAZARDS[ref.hazard], ref.nu0, dt)
         total = 0.0
         for t in range(steps):

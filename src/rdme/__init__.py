@@ -52,7 +52,7 @@ the future rates (equations, "The synaptic current").
 Scheme. Age and time are advanced together on a single grid, du = dt, so cohorts move along
 the characteristics u - t = const exactly and no interpolation or numerical diffusion enters.
 Over one bin a cohort's mass is multiplied by 1 - Phi, and the synaptic recursion with
-alpha = 1 - exp(-dt/tau_m) is the exact solution of the second equation for an input frozen
+alpha_m = 1 - exp(-dt/tau_m) is the exact solution of the second equation for an input frozen
 across the bin; it is skipped on the window's bins, so S = 0 up to and including the first
 eligible one (equations.update_synaptic_term). The only errors are the variation of rate and
 input within a bin, O(dt) over a fixed physical time -- bounded locally by lambda*dt/2 for

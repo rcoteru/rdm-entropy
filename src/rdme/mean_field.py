@@ -115,7 +115,7 @@ class RDMNetwork:
     beta: torch.Tensor        # (*b, M) gain
     theta: torch.Tensor       # (*b, M) threshold
     tau_m: torch.Tensor       # (*b, M) membrane (integration) time constant (ms)
-    alpha: torch.Tensor       # (*b, M) 1 - exp(-dt/tau_m)
+    alpha_m: torch.Tensor     # (*b, M) 1 - exp(-dt/tau_m)
     u_r: torch.Tensor         # (*b, M) reset potential, mV from rest
     tau_s: torch.Tensor       # (*b, M) synaptic time constant of each SOURCE population (ms)
     alpha_s: torch.Tensor     # (*b, M) 1 - exp(-dt/tau_s), the synaptic filter's coefficient
@@ -224,7 +224,7 @@ class RDMNetwork:
 
         self.N_ratios = torch.as_tensor(N, dtype=dtype, device=device)
         self.N_ratios = self.N_ratios / self.N_ratios.sum()
-        self.alpha = eq.tau2alpha(self.tau_m, dt)
+        self.alpha_m = eq.tau2alpha(self.tau_m, dt)
         self.alpha_s = eq.tau2alpha(self.tau_s, dt)
 
         self.n_abs = eq.n_abs_bins(self.t_abs, self.dt)
@@ -270,7 +270,7 @@ class RDMNetwork:
         return self.batch_shape[0] if self.batch_shape else None
 
     # every tensor with the batch axis leading: what select() slices
-    _PER_SYSTEM = ("w", "E", "beta", "theta", "tau_m", "u_r", "tau_s", "alpha", "alpha_s",
+    _PER_SYSTEM = ("w", "E", "beta", "theta", "tau_m", "u_r", "tau_s", "alpha_m", "alpha_s",
                    "t_abs", "n_abs", "R", "blocked", "p", "S", "z", "m")
 
     def select(self, b: int) -> RDMNetwork:
@@ -393,7 +393,7 @@ class RDMNetwork:
     # ~~~~~~~~~~~~
 
     def _fp_args(self) -> tuple:
-        return (self.w, self.E, self.alpha, self.beta, self.theta, self.R, self.blocked,
+        return (self.w, self.E, self.alpha_m, self.beta, self.theta, self.R, self.blocked,
                 hzd.HAZARDS[self.hazard], self.nu0, self.dt)
 
     def fp_residual(self, m: torch.Tensor) -> torch.Tensor:
@@ -485,7 +485,7 @@ class RDMNetwork:
         B = math.prod(lead)
 
         def rep(t): return t.reshape((B,) + t.shape[len(lead):]).repeat_interleave(K, dim=0)
-        params = (rep(self.w), rep(self.E), rep(self.alpha), rep(self.beta),
+        params = (rep(self.w), rep(self.E), rep(self.alpha_m), rep(self.beta),
                   rep(self.theta), rep(self.R), rep(self.blocked))
         m0 = guesses.repeat(B, 1)                                    # (B*K, M)
 
@@ -523,7 +523,7 @@ class RDMNetwork:
         p, S, z = self.unflatten_state(x)
         I = eq.compute_total_input(z, self.w, self.E)
         fprobs = self._per_age(hzd.HAZARDS[self.hazard].phi, eq.field(S, self.R, self.theta))
-        _, p_new, S_new, z_new = eq.advance(p, S, z, I, fprobs, self.alpha, self.blocked,
+        _, p_new, S_new, z_new = eq.advance(p, S, z, I, fprobs, self.alpha_m, self.blocked,
                                             self.alpha_s, self.dt)
         return self.flatten_state(p_new, S_new, z_new)
 
@@ -555,7 +555,7 @@ class RDMNetwork:
         I      = self.total_input()     # from the OLD synaptic current
         fprobs = self.firing_prob()     # from the OLD S/R
         self.m, self.p, self.S, self.z = eq.advance(self.p, self.S, self.z, I, fprobs,
-                                                    self.alpha, self.blocked, self.alpha_s,
+                                                    self.alpha_m, self.blocked, self.alpha_s,
                                                     self.dt)
         if self.B is None:
             eq.check_age_normalization(self.p)
@@ -652,7 +652,7 @@ class RDMNetwork:
         p0, S0 = self.p.clone(), self.S.clone()
         I_hist, Ir_hist = [], []                    # I_0 .. I_{Q-2} and I~ alike: init only
         state, z_end = None, None
-        prm = (self.R, self.blocked, self.alpha[..., None], self.beta[..., None], self.theta[..., None],
+        prm = (self.R, self.blocked, self.alpha_m[..., None], self.beta[..., None], self.theta[..., None],
                hzd.HAZARDS[self.hazard], self.nu0, self.dt)
 
         # The observer is fed model time tau once its reverse input exists, and reports

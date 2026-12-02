@@ -302,7 +302,7 @@ def reset_term(Q: int, u_r, tau_m, dt: float = 1.0,
         R(u) = u_r exp(-(u - t_abs)/tau_m),   u >= t_abs
              = -infinity,                     u <  t_abs
 
-    i.e. R_n = u_r (1 - alpha)^(n - n_abs) for n >= n_abs, alpha = 1 - exp(-dt/tau_m). This is
+    i.e. R_n = u_r (1 - alpha_m)^(n - n_abs) for n >= n_abs, alpha_m = 1 - exp(-dt/tau_m). This is
     the GIF voltage after a spike (Schwalger, Deger & Gerstner 2017): reset to u_r (measured
     from rest), clamped there for t_abs, then free relaxation, which together with the clamped
     synaptic term S is the whole membrane potential. u_r < 0 is a reset below rest

@@ -15,10 +15,10 @@ def test_tau_int_keyword_is_a_deprecated_alias_of_tau_m():
     new = RDMIsingModel(**KW, tau_m=6.0)
     with pytest.warns(DeprecationWarning, match="tau_int"):
         old = RDMIsingModel(**KW, tau_int=6.0)
-    assert torch.equal(old.alpha, new.alpha) and torch.equal(old.R, new.R)
+    assert torch.equal(old.alpha_m, new.alpha_m) and torch.equal(old.R, new.R)
     with pytest.warns(DeprecationWarning, match="tau_int"):
-        assert torch.equal(SpinIsingModel(10, **KW, tau_int=6.0).alpha,
-                           SpinIsingModel(10, **KW, tau_m=6.0).alpha)
+        assert torch.equal(SpinIsingModel(10, **KW, tau_int=6.0).alpha_m,
+                           SpinIsingModel(10, **KW, tau_m=6.0).alpha_m)
     with pytest.warns(DeprecationWarning, match="tau_int_E"):
         RDMWilsonCowanBatch(0.8, 1.0, 1.0, -1.0, -1.0, 0.5, 0.5, 2.0, 2.0, 1.0, 1.0,
                             tau_int_E=6.0, tau_m_I=8.0, dt=0.25, hazard="poisson_exact")
