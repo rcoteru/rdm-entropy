@@ -425,8 +425,11 @@ class RDMNetwork:
         """ All fixed points of ONE system, as overlap vectors (for a batch: fp_sweep, or
         select(b) first).
 
-        method='bracket' scans [0, 1] for sign changes of G and bisects them; it is exhaustive
-        up to the grid resolution and is the default for M=1, where it reliably picks up the
+        method='bracket' scans the physical range [0, dt/t_abs] (stability.overlap_ceiling; a
+        fixed point m = F(m) is a stationary rate and cannot exceed it) for sign changes of G and
+        bisects them, so n_grid = 201 spaces the grid 1/(200 t_abs) apart in rate (1.25 Hz at
+        t_abs = 4 ms) at any dt; lo/hi override the range. It is exhaustive up to the grid
+        resolution and is the default for M=1, where it reliably picks up the
         unstable middle branch inside a bistable region. method='newton' runs Newton and is the
         default for M>1, from stability.default_guesses unless `guesses` are given: a lattice
         over the physical box [0, dt/t_abs]^M, plus, for M = 2 with w(I→I) = 0, a start in every
@@ -441,6 +444,7 @@ class RDMNetwork:
 
         if method == 'bracket':
             assert self.M == 1, "bracketing is a scalar method; use method='newton' for M > 1"
+            kwargs.setdefault("hi", stab.overlap_ceiling(self))
             return stab.bracket_roots(self.fp_residual, n_grid=n_grid, merge_tol=merge_tol,
                                       device=self.device, dtype=self.dtype, **kwargs)
         if method == 'newton':
