@@ -1,5 +1,5 @@
 """ dt convergence of the mean field on the E1 operating points, for both route-B kernels:
-sigma, r_mean, r_max and the period at dt = 0.4, 0.2, 0.1, 0.05; the observed orders, the
+sigma, r_mean, r_max and the period at dt = 2 ... 1/32; the observed orders, the
 Richardson limit, and whether poisson_logit and poisson_cloglog reach the same limit (they are
 one continuous-time model under two discretization maps, so they must). """
 
@@ -27,7 +27,7 @@ IC      = "silent"
 AGE_MAX = 25.0              # ms, only read by the "random" start
 
 # numerical parameters
-DTS    = (0.2, 0.1, 0.05, 0.025)  # ms, halving; each must divide t_abs
+DTS    = (2.0, 1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125)  # ms, halving; each must divide t_abs
 TOL    = 1e-2
 DEVICE = 'cpu'
 T_EQUI, T_MEAS = 5000.0, 3000.0   # ms, as in E1_sigma_order.py
@@ -89,7 +89,9 @@ if run_plot:
         lines.append(s)
 
     def limit(v, atol=0.0):
-        """ (Richardson limit, observed order, verdict) of a sequence at halving dt. "zero" when
+        """ (Richardson limit, observed order, verdict) of a sequence at halving dt, read off
+        its finest three steps: the coarse ones show the pre-asymptotic approach, which is
+        printed (see orders) but does not decide the verdict. "zero" when
         every value is within atol of 0, "converged" when the spread is below RTOL relative --
         there the differences are rounding and the observed order means nothing. """
         if any(x != x for x in v):                 # nan: no period on a settled state
@@ -98,8 +100,8 @@ if run_plot:
             return 0.0, float("nan"), "zero"
         if max(v) - min(v) <= RTOL * abs(v[-1]):
             return v[-1], float("nan"), "converged"
-        p, why = an.observed_order(v, P_RANGE)
-        lim = float("nan") if why else an.richardson(v, p_range=P_RANGE)[0]
+        p, why = an.observed_order(v[-3:], P_RANGE)
+        lim = float("nan") if why else an.richardson(v[-3:], p_range=P_RANGE)[0]
         return lim, p, why or "ok"
 
     fig, axs = plt.subplots(len(POINTS), len(OBS), figsize=(4 * len(OBS), 2.6 * len(POINTS)),
@@ -125,8 +127,10 @@ if run_plot:
             for k in OBS:
                 v = V[hazard][k]
                 lim, p, why = limit(v, V[hazard]["atol"][k])
+                o = an.orders(torch.tensor(v, dtype=torch.float64)).tolist()
                 out(f"    {k:7s} " + "  ".join(f"{x:.6g}" for x in v)
-                    + f"   p {p:.2f} ({why})   dt->0 {lim:.6g}")
+                    + f"   p {p:.2f} ({why})   dt->0 {lim:.6g}   orders "
+                    + " ".join(f"{x:.2f}" for x in o))
         out("  same limit? (dt->0 of logit vs cloglog; else the finest dt)")
         for k in OBS:
             lc, _, wc = limit(V["poisson_cloglog"][k], V["poisson_cloglog"]["atol"][k])
@@ -166,5 +170,5 @@ if run_plot:
         f"E1_dt_convergence.py; mean field only; {HAZARDS}; {IC} start; dt {DTS}; "
         f"T_equi {T_EQUI:g} ms, T_meas {T_MEAS:g} ms; averages over whole cycles "
         f"(analysis.cycle_window on r); orders and Richardson from analysis.observed_order / "
-        f"richardson with p in {P_RANGE}; converged below a relative spread of {RTOL:g}, "
+        f"richardson on the finest three steps with p in {P_RANGE}; converged below a relative spread of {RTOL:g}, "
         f"sigma zero below {ZERO:g} nats per spike\n\n" + "\n".join(lines) + "\n")
