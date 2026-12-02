@@ -94,14 +94,15 @@ if run_plot:
         printed (see orders) but does not decide the verdict. "zero" when
         every value is within atol of 0, "converged" when the spread is below RTOL relative --
         there the differences are rounding and the observed order means nothing. """
+        v = v[-3:]
         if any(x != x for x in v):                 # nan: no period on a settled state
             return float("nan"), float("nan"), "n/a"
         if max(abs(x) for x in v) <= atol:
             return 0.0, float("nan"), "zero"
         if max(v) - min(v) <= RTOL * abs(v[-1]):
             return v[-1], float("nan"), "converged"
-        p, why = an.observed_order(v[-3:], P_RANGE)
-        lim = float("nan") if why else an.richardson(v[-3:], p_range=P_RANGE)[0]
+        p, why = an.observed_order(v, P_RANGE)
+        lim = float("nan") if why else an.richardson(v, p_range=P_RANGE)[0]
         return lim, p, why or "ok"
 
     fig, axs = plt.subplots(len(POINTS), len(OBS), figsize=(4 * len(OBS), 2.6 * len(POINTS)),
