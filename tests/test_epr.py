@@ -99,7 +99,9 @@ def test_saturated_sigma_does_not_depend_on_the_dtype():
         net = RDMIsingModel(60.0, **P, dtype=dtype)
         net.forward(3000)
         sig.append(float(net.entropy_trajectory(400, pb=False)["sigma_tot"].double().mean()))
-    assert sig[1] > 100, "the cell must be saturating, where the clamp used to set sigma"
+    # -ln(1 - Phi) reaches ~1e5 here, far past the old clamp's 27.6; sigma ~32 per step
+    # (~2e3 with instantaneous synapses), against ~0.07 at J = 30, where it does not saturate
+    assert sig[1] > 10, "the cell must be saturating, where the clamp used to set sigma"
     assert sig[0] == pytest.approx(sig[1], rel=1e-3), sig
 
 

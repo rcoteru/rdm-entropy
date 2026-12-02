@@ -90,9 +90,9 @@ def test_fixed_points_finds_what_the_lattice_alone_misses():
 
 
 def test_a_hopf_on_the_fig5_cut():
-    """ Along w(E→I) through Fig. 5 the fixed point loses stability below ~886 (dt = 0.1) in a
-    Hopf at ~20 Hz: one crossing, unstable below, with a ~zero growth rate where it is
-    located. """
+    """ Along w(E→I) through Fig. 5 the fixed point loses stability below ~914 (dt = 0.2;
+    ~886 with instantaneous synapses) in a Hopf at ~20 Hz: one crossing, unstable below, with
+    a ~zero growth rate where it is located. """
     def build(v, device):
         return RDMWilsonCowanBatch(0.8, w_EE=960., w_EI=v, w_IE=-1200., w_II=-1200.,
                                    E_exc=24., E_inh=24., **FIG5, device=device)
@@ -100,7 +100,7 @@ def test_a_hopf_on_the_fig5_cut():
     assert [len(s["m"]) for s in scan] == [1, 1]
     lm = stab.find_bifurcations(scan, build, tol=1.0)
     assert len(lm) == 1 and lm[0]["kind"] == "hopf" and lm[0]["side"] == "below"
-    assert 860.0 < lm[0]["value"] < 912.0
+    assert 895.0 < lm[0]["value"] < 935.0
     assert 15.0 < lm[0]["freq_hz"] < 25.0
     assert abs(lm[0]["mu"]) < 2e-3
 
