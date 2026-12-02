@@ -21,8 +21,10 @@ from rdme.spin_model import SpinIsingModel, SpinWilsonCowan
 
 # Schwalger, Deger & Gerstner 2017, Fig. 3 neuron (E1): LIF with exponential escape noise,
 # c = 10 Hz, Delta_u = 2 mV, u_th = 15 mV, tau_m = 20 ms, t_ref = 4 ms; reset to rest (u_r = 0)
-# and exponential synapses of 3 ms (E) and 6 ms (I), Table 1
-E1_NEURON = dict(beta=0.5, theta=15.0, tau_m=20.0, u_r=0.0, tau_s=3.0, nu0=0.01, t_abs=4.0)
+# and exponential synapses of 3 ms (E) and 6 ms (I), Table 1. E1 uses tau_s = 1 ms instead: at
+# 3 ms its low-rate Hopf is gone (the only one left is near 118 Hz, dt-sensitive, with cycles
+# that reach the 250 Hz ceiling within ~8 % of J_H); at 1 ms the low-rate Hopf is back
+E1_NEURON = dict(beta=0.5, theta=15.0, tau_m=20.0, u_r=0.0, tau_s=1.0, nu0=0.01, t_abs=4.0)
 # Fig. 5 neuron (E-I), identical for E and I: as above but Delta_u = 2.5 mV (beta = 0.4 /mV)
 EI_NEURON = dict(beta_E=0.4, beta_I=0.4, theta_E=15.0, theta_I=15.0,
                  tau_m_E=20.0, tau_m_I=20.0, u_r_E=0.0, u_r_I=0.0,
@@ -38,23 +40,25 @@ E1_POINTS = {
     # 37 Hz / CV 0.2 at E = 30 mV
     "fig3-E15": dict(E1_NEURON, J=0.0, E=15.0),
     "fig3-E30": dict(E1_NEURON, J=0.0, E=30.0),
-    # Single excitatory population on the Fig. 3 neuron; only J and E change. J is set from
-    # the mean field's Hopf point J_H (leading complex pair on the unit circle, poisson_exact,
-    # dt = 0.1); no fold below the half-ceiling r t_abs = 0.5 at either drive. No resolved
-    # cycle preset: at 1.25, 1.5 and 1.75 J_H the mean field's sigma moves by 9-21 % from
-    # dt = 0.1 to 0.05.
-    # E = 15 mV: J_H = 276.64
-    "E1-15-async":  dict(E1_NEURON, J=138.32, E=15.0),   # 0.5 J_H
-    "E1-15-onset":  dict(E1_NEURON, J=304.31, E=15.0),   # 1.1 J_H
-    "E1-15-strong": dict(E1_NEURON, J=553.29, E=15.0),   # 2 J_H; burst unresolved at dt = 0.1
-    # E = 30 mV: J_H = 139.34
-    "E1-30-async":  dict(E1_NEURON, J=69.67, E=30.0),    # 0.5 J_H
-    "E1-30-onset":  dict(E1_NEURON, J=153.27, E=30.0),   # 1.1 J_H
-    "E1-30-strong": dict(E1_NEURON, J=278.68, E=30.0),   # 2 J_H; burst unresolved at dt = 0.1
+    # Single excitatory population on the Fig. 3 neuron with tau_s = 1 ms; only J and E change.
+    # J is set from the mean field's Hopf point J_H (bisection on leading_growth, poisson_exact,
+    # dt = 0.1, 2026-12-02), unstable above; a single fixed point, no fold. The cycle points
+    # pass the dt rule of ei_sigma_order.py at dt 0.2/0.1/0.05 (period order in [0.5, 3], H_rev
+    # remainder within 5 % of r_mean ln 2); sigma is first order in dt.
+    # E = 15 mV: J_H = 294.45 (14.4 Hz, r 20.6 Hz; 296.79/294.45/293.19 at dt 0.2/0.1/0.05).
+    # sigma moves ~7 % from dt = 0.1 to 0.05 at onset and cycle
+    "E1-15-async":  dict(E1_NEURON, J=147.23, E=15.0),   # 0.5 J_H, stable fixed point
+    "E1-15-onset":  dict(E1_NEURON, J=350.0, E=15.0),    # 1.19 J_H: cycle, r max ~86 Hz
+    "E1-15-cycle":  dict(E1_NEURON, J=400.0, E=15.0),    # 1.36 J_H: cycle, r max ~159 Hz
+    # E = 30 mV: J_H = 195.73 (45.4 Hz, r 50.4 Hz; 207.04/195.73/190.76, dt-sensitive).
+    # sigma is resolved worse here: it moves ~31 % (onset) and ~24 % (cycle) from 0.1 to 0.05
+    "E1-30-async":  dict(E1_NEURON, J=97.87, E=30.0),    # 0.5 J_H, stable fixed point
+    "E1-30-onset":  dict(E1_NEURON, J=230.0, E=30.0),    # 1.18 J_H: cycle, r max ~110 Hz
+    "E1-30-cycle":  dict(E1_NEURON, J=260.0, E=30.0),    # 1.33 J_H: cycle, r max ~161 Hz
     # E-I "EI-fig5" collapsed onto one population: its neuron (Delta_u = 2.5 mV) with
     # J = w(E→E) + w(I→E) = 960 - 1200, which is what both populations receive there since
     # the neurons are identical and the rows equal
-    "I1-fig5-collapsed": dict(E1_NEURON, beta=0.4, J=-240.0, E=24.0),
+    "I1-fig5-collapsed": dict(E1_NEURON, beta=0.4, tau_s=3.0, J=-240.0, E=24.0),
 }
 
 # NAMING: w_XY is X onto Y -- RDMWilsonCowan / SpinWilsonCowan store [[w_EE, w_IE],
@@ -76,41 +80,35 @@ EI_POINTS = {
                     w_II=-1200.0,   # I→I
                     E_exc=24.0, E_inh=24.0),
     # E-I presets along w(E→I) through Fig. 5. Neuron, w(E→E) = 960, w(I→E) = -1200,
-    # w(I→I) = -1200 and E_exc = E_inh = 24 mV all as published; only w(E→I) moves. On this
-    # cut the mean field has one Hopf, at J_H = 885.98 (19.91 Hz; r_E 21.75 / r_I 18.69 Hz),
-    # unstable BELOW J_H, and the cycle grows continuously from it, with the silent start and
-    # a start at the fixed point agreeing everywhere (no bistability; ei_bifurcations.py and a
-    # mean-field attractor map, 2026-11-19). The onset regime is narrow -- r_E max passes the
-    # 1/t_abs = 250 Hz ceiling near 0.94 J_H -- so the presets are placed by behaviour, not
-    # by fixed fractions of J_H. r_max is dt-resolved down to ~0.97 J_H (dt = 0.2/0.1/0.05).
+    # w(I→I) = -1200 and E_exc = E_inh = 24 mV all as published; only w(E→I) moves. With the
+    # 3/6 ms synapses the mean field has two Hopfs on this cut (ei_bifurcations.py,
+    # 2026-12-02): J_H = 913.69 (19.25 Hz; r_E 19.78 / r_I 18.00 Hz; 913.72/913.69/913.67 at
+    # dt 0.2/0.1/0.05), unstable BELOW, and a second near 291 (dt-sensitive), unstable above.
+    # The cycle grows continuously from J_H (supercritical: the silent start and a start 1 %
+    # off the fixed point agree), r_E max reaches the 1/t_abs = 250 Hz ceiling only near
+    # 0.77 J_H, and every point from 912 down to 700 is dt-resolved (period, sigma, H_rev at
+    # dt 0.2/0.1/0.05). No burst preset: the synaptic filter leaves no unresolved bursts there.
     "EI-onset": dict(EI_NEURON,
                      w_EE=960.0,     # E→E
-                     w_EI=875.0,     # E→I; 0.988 J_H: small cycle, r_E max ~62 Hz
+                     w_EI=900.0,     # E→I; 0.985 J_H: small cycle, r_E max ~56 Hz
                      w_IE=-1200.0,   # I→E
                      w_II=-1200.0,   # I→I
                      E_exc=24.0, E_inh=24.0),
     "EI-cycle": dict(EI_NEURON,
                      w_EE=960.0,     # E→E
-                     w_EI=865.0,     # E→I; 0.976 J_H: cycle, r_E max ~100 Hz, still resolved
-                     w_IE=-1200.0,   # I→E
-                     w_II=-1200.0,   # I→I
-                     E_exc=24.0, E_inh=24.0),
-    "EI-burst": dict(EI_NEURON,
-                     w_EE=960.0,     # E→E
-                     w_EI=800.0,     # E→I; 0.903 J_H: bursts past the ceiling, r_max NOT
-                                     # resolved in dt (428/678/1022 Hz at dt 0.2/0.1/0.05)
+                     w_EI=850.0,     # E→I; 0.930 J_H: cycle, r_E max ~123 Hz
                      w_IE=-1200.0,   # I→E
                      w_II=-1200.0,   # I→I
                      E_exc=24.0, E_inh=24.0),
 }
-# the async preset is Fig. 5 itself: w(E→I) = 960 = 1.084 J_H, stable (mu = -0.0365 /ms)
+# the async preset is Fig. 5 itself: w(E→I) = 960 = 1.051 J_H, stable (mu = -0.0211 /ms)
 EI_POINTS["EI-async"] = EI_POINTS["EI-fig5"]
 
 # per system: the models, the presets, extra model parameters, fixed_points options, and the
 # parameters shown in the title (name: label)
 SYSTEMS = {
     "E1": dict(mf=RDMIsingModel, sm=SpinIsingModel, points=E1_POINTS, pops=("E",),
-               extra={}, fp=dict(n_grid=2001),
+               extra={}, fp={},
                shown={k: k for k in ("J", "E", "beta", "theta", "tau_m", "u_r", "tau_s",
                                      "nu0", "t_abs")}),
     "EI": dict(mf=RDMWilsonCowan, sm=SpinWilsonCowan, points=EI_POINTS, pops=("E", "I"),

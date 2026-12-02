@@ -15,24 +15,14 @@ from rdme.mean_field import RDMIsingModel
 
 # ── Parameters ────────────────────────────────────────────────────────────────
 
-# the E1 points of ising_mf_vs_sm.py (single excitatory population on the Schwalger 2017
-# Fig. 3 neuron; J_H = 276.64 at E = 15 mV, 139.34 at E = 30 mV), plus E = 30 at 1.25 J_H
+# the E1 cycle points of mf_vs_sm.py (single excitatory population on the Schwalger 2017
+# Fig. 3 neuron with tau_s = 1 ms; J_H = 294.45 at E = 15 mV, 195.73 at E = 30 mV, dt = 0.1)
+NEURON = dict(beta=0.5, theta=15.0, tau_m=20.0, u_r=0.0, tau_s=1.0, nu0=0.01, t_abs=4.0)
 POINTS = {
-    "E1-15-onset":  dict(J=304.31, E=15.0, beta=0.5, theta=15.0,     # 1.1 J_H
-                         tau_m=20.0, u_r=0.0, tau_s=3.0,
-                         nu0=0.01, t_abs=4.0),
-    "E1-30-onset":  dict(J=153.27, E=30.0, beta=0.5, theta=15.0,     # 1.1 J_H
-                         tau_m=20.0, u_r=0.0, tau_s=3.0,
-                         nu0=0.01, t_abs=4.0),
-    "E1-15-strong": dict(J=553.29, E=15.0, beta=0.5, theta=15.0,     # 2 J_H
-                         tau_m=20.0, u_r=0.0, tau_s=3.0,
-                         nu0=0.01, t_abs=4.0),
-    "E1-30-strong": dict(J=278.68, E=30.0, beta=0.5, theta=15.0,     # 2 J_H
-                         tau_m=20.0, u_r=0.0, tau_s=3.0,
-                         nu0=0.01, t_abs=4.0),
-    "E30-1.25JH":   dict(J=174.17, E=30.0, beta=0.5, theta=15.0,     # 1.25 J_H
-                         tau_m=20.0, u_r=0.0, tau_s=3.0,
-                         nu0=0.01, t_abs=4.0),
+    "E1-15-onset": dict(NEURON, J=350.0, E=15.0),     # 1.19 J_H
+    "E1-15-cycle": dict(NEURON, J=400.0, E=15.0),     # 1.36 J_H
+    "E1-30-onset": dict(NEURON, J=230.0, E=30.0),     # 1.18 J_H
+    "E1-30-cycle": dict(NEURON, J=260.0, E=30.0),     # 1.33 J_H
 }
 
 hazard  = "poisson_exact"

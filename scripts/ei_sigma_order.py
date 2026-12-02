@@ -22,29 +22,23 @@ NEURON = dict(beta_E=0.4, beta_I=0.4, theta_E=15.0, theta_I=15.0,
               tau_s_E=3.0, tau_s_I=6.0, nu0=0.01, t_abs=4.0)
 POINTS = {
     # E-I presets along w(E→I) through Fig. 5. Neuron, w(E→E) = 960, w(I→E) = -1200,
-    # w(I→I) = -1200 and E_exc = E_inh = 24 mV all as published; only w(E→I) moves. On this
-    # cut the mean field has one Hopf, at J_H = 885.98 (19.91 Hz; r_E 21.75 / r_I 18.69 Hz),
-    # unstable BELOW J_H, and the cycle grows continuously from it, with the silent start and
-    # a start at the fixed point agreeing everywhere (no bistability; ei_bifurcations.py and a
-    # mean-field attractor map, 2026-11-19). The onset regime is narrow -- r_E max passes the
-    # 1/t_abs = 250 Hz ceiling near 0.94 J_H -- so the presets are placed by behaviour, not
-    # by fixed fractions of J_H. r_max is dt-resolved down to ~0.97 J_H (dt = 0.2/0.1/0.05).
+    # w(I→I) = -1200 and E_exc = E_inh = 24 mV all as published; only w(E→I) moves. With the
+    # 3/6 ms synapses the mean field has two Hopfs on this cut (ei_bifurcations.py,
+    # 2026-12-02): J_H = 913.69 (19.25 Hz; r_E 19.78 / r_I 18.00 Hz; 913.72/913.69/913.67 at
+    # dt 0.2/0.1/0.05), unstable BELOW, and a second near 291 (dt-sensitive), unstable above.
+    # The cycle grows continuously from J_H (supercritical: the silent start and a start 1 %
+    # off the fixed point agree), r_E max reaches the 1/t_abs = 250 Hz ceiling only near
+    # 0.77 J_H, and every point from 912 down to 700 is dt-resolved (period, sigma, H_rev at
+    # dt 0.2/0.1/0.05). No burst preset: the synaptic filter leaves no unresolved bursts there.
     "EI-onset": dict(NEURON,
                      w_EE=960.0,     # E→E
-                     w_EI=875.0,     # E→I; 0.988 J_H: small cycle, r_E max ~62 Hz
+                     w_EI=900.0,     # E→I; 0.985 J_H: small cycle, r_E max ~56 Hz
                      w_IE=-1200.0,   # I→E
                      w_II=-1200.0,   # I→I
                      E_exc=24.0, E_inh=24.0),
     "EI-cycle": dict(NEURON,
                      w_EE=960.0,     # E→E
-                     w_EI=865.0,     # E→I; 0.976 J_H: cycle, r_E max ~100 Hz, still resolved
-                     w_IE=-1200.0,   # I→E
-                     w_II=-1200.0,   # I→I
-                     E_exc=24.0, E_inh=24.0),
-    "EI-burst": dict(NEURON,
-                     w_EE=960.0,     # E→E
-                     w_EI=800.0,     # E→I; 0.903 J_H: bursts past the ceiling, r_max NOT
-                                     # resolved in dt (428/678/1022 Hz at dt 0.2/0.1/0.05)
+                     w_EI=850.0,     # E→I; 0.930 J_H: cycle, r_E max ~123 Hz
                      w_IE=-1200.0,   # I→E
                      w_II=-1200.0,   # I→I
                      E_exc=24.0, E_inh=24.0),
@@ -201,5 +195,4 @@ if run_plot:
         f"T_meas {T_MEAS:g} ms; averages over whole cycles of r_E (analysis.cycle_window); "
         f"unresolved if the period's order is outside {P_RANGE} or the sign changes, or if a "
         f"population's H_rev grows faster than r_mean ln 2 by more than {REM_TOL:g} r_mean ln 2 "
-        f"at the finer halving (the resolved E1 points have small negative remainders; "
-        f"E1-30-strong +10 against r_mean ln 2 = 33)\n\n" + "\n".join(lines) + "\n")
+        f"at the finer halving (the E1 cycle points have remainders from -4.5 % to +1 %)\n\n" + "\n".join(lines) + "\n")

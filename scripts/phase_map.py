@@ -28,7 +28,7 @@ from rdme.mean_field import RDMIsingModelPoints, RDMWilsonCowanPoints
 
 # ── Parameters ────────────────────────────────────────────────────────────────
 
-E1_NEURON = dict(beta=0.5, theta=15.0, tau_m=20.0, u_r=0.0, tau_s=3.0)
+E1_NEURON = dict(beta=0.5, theta=15.0, tau_m=20.0, u_r=0.0, tau_s=1.0)
 EI_NEURON = dict(beta_E=0.4, beta_I=0.4, theta_E=15.0, theta_I=15.0,
                  tau_m_E=20.0, tau_m_I=20.0, u_r_E=0.0, u_r_I=0.0,
                  tau_s_E=3.0, tau_s_I=6.0)
@@ -40,10 +40,10 @@ MAPS = {
                x=("J", "J (mV ms)", torch.linspace(0.0, 600.0, 41)),
                y=("E", "E (mV)", torch.linspace(0.0, 40.0, 41)),
                fixed=E1_NEURON,
-               presets={"E1-15-async": (138.32, 15.0), "E1-15-onset": (304.31, 15.0),
-                        "E1-15-strong": (553.29, 15.0), "E1-30-async": (69.67, 30.0),
-                        "E1-30-onset": (153.27, 30.0), "E1-30-strong": (278.68, 30.0)},
-               cut=(15.0, 130.0, 610.0)),
+               presets={"E1-15-async": (147.23, 15.0), "E1-15-onset": (350.0, 15.0),
+                        "E1-15-cycle": (400.0, 15.0), "E1-30-async": (97.87, 30.0),
+                        "E1-30-onset": (230.0, 30.0), "E1-30-cycle": (260.0, 30.0)},
+               cut=(15.0, 140.0, 500.0)),
     "EI": dict(model=RDMWilsonCowanPoints, pops=("E", "I"),
                x=("w_EI", "w(E→I) (mV ms)", torch.linspace(0.0, 1920.0, 41)),
                y=("w_EE", "w(E→E) (mV ms)", torch.linspace(0.0, 1920.0, 41)),
@@ -51,11 +51,11 @@ MAPS = {
                           w_IE=-1200.0,    # I→E
                           w_II=-1200.0,    # I→I
                           E_exc=24.0, E_inh=24.0, **EI_NEURON),
-               presets={"EI-burst": (800.0, 960.0), "EI-cycle": (865.0, 960.0),
-                        "EI-onset": (875.0, 960.0), "EI-fig5": (960.0, 960.0)},
+               presets={"EI-cycle": (850.0, 960.0),
+                        "EI-onset": (900.0, 960.0), "EI-fig5": (960.0, 960.0)},
                cut=(960.0, 700.0, 1100.0)),
 }
-SYSTEM = "E1"    # "E1" | "EI"
+SYSTEM = "EI"    # "E1" | "EI"
 
 hazard  = "poisson_exact"
 nu0, t_abs = 0.01, 4.0

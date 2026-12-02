@@ -31,7 +31,7 @@ from rdme.mean_field import RDMIsingModelBatch, RDMWilsonCowanBatch
 
 # Schwalger, Deger & Gerstner 2017: the Fig. 3 neuron for E1 (Delta_u = 2 mV), the Fig. 5
 # neuron for E-I (Delta_u = 2.5 mV, identical for E and I); see the mf_vs_sm.py points
-E1_NEURON = dict(beta=0.5, theta=15.0, tau_m=20.0, u_r=0.0, tau_s=3.0)
+E1_NEURON = dict(beta=0.5, theta=15.0, tau_m=20.0, u_r=0.0, tau_s=1.0)
 EI_NEURON = dict(beta_E=0.4, beta_I=0.4, theta_E=15.0, theta_I=15.0,
                  tau_m_E=20.0, tau_m_I=20.0, u_r_E=0.0, u_r_I=0.0,
                  tau_s_E=3.0, tau_s_I=6.0)
@@ -39,13 +39,13 @@ EI_NEURON = dict(beta_E=0.4, beta_I=0.4, theta_E=15.0, theta_I=15.0,
 # w_XY is X onto Y. Each cut: the model, the swept parameter and its values, everything else
 # fixed (`at` names it in the title), and the presets on it (name: value) to mark.
 CUTS = {
-    # J at E = 15 mV; J_H = 276.64 (dt = 0.1); 0.47 .. 2.2 J_H
+    # J at E = 15 mV, tau_s = 1 ms; J_H = 294.45 (dt = 0.1); 0.48 .. 1.7 J_H
     "E1": dict(model=RDMIsingModelBatch, axis="J", label="J (mV ms)", at="E = 15 mV",
-               values=torch.linspace(130.0, 610.0, 97),
+               values=torch.linspace(140.0, 500.0, 73),
                fixed=dict(E=15.0, **E1_NEURON), pops=("E",),
-               presets={"E1-15-async": 138.32, "E1-15-onset": 304.31,
-                        "E1-15-strong": 553.29}),
-    # w(E→I) through Fig. 5; J_H = 885.97; the Fig. 5 point itself at 960
+               presets={"E1-15-async": 147.23, "E1-15-onset": 350.0,
+                        "E1-15-cycle": 400.0}),
+    # w(E→I) through Fig. 5; J_H = 913.69; the Fig. 5 point itself at 960
     "EI": dict(model=RDMWilsonCowanBatch, axis="w_EI", label="w(E→I) (mV ms)",
                at="Schwalger 2017 Fig. 5",
                values=torch.linspace(700.0, 1100.0, 81),
@@ -55,7 +55,7 @@ CUTS = {
                           w_II=-1200.0,    # I→I
                           E_exc=24.0, E_inh=24.0, **EI_NEURON),
                pops=("E", "I"),
-               presets={"EI-burst": 800.0, "EI-cycle": 865.0, "EI-onset": 875.0,
+               presets={"EI-cycle": 850.0, "EI-onset": 900.0,
                         "EI-fig5": 960.0}),
 }
 SYSTEM = "EI"    # "E1" | "EI"

@@ -1,7 +1,8 @@
 # E–I presets
 
 Two-population (E–I) presets for the mean field (RDM) and the spin network, and how they were
-chosen. Work of 2026-11-19, branch `ei-presets`.
+chosen. Work of 2026-11-19, branch `ei-presets`; re-placed for the exponential synapses on
+2026-12-02, branch `paper-notation-renames`.
 
 **The presets are placed by attractor behaviour along a transition, not by fixed fractions of
 the Hopf coupling.** They feed the phase maps, so each one has to show the regime its name
@@ -14,8 +15,9 @@ says. Placing them by linear stability alone failed (see "What did not work").
     ν₀ = 0.01 /ms, t_abs = 4 ms, τ_int = 20 ms.
   - Standard reset to rest, u_r = 0 (the reset relaxes at τ_int; there is no separate τ_ref).
   - Exponential synapses, τ_s = 3 ms (E) and 6 ms (I) (Table 1), no delay. Added on branch
-    `gif-synapses` after the presets below were placed with delta synapses: fixed points are
-    unchanged, but the Hopf location and the cycles move, so the numbers below need redoing.
+    `gif-synapses` after the first presets were placed with delta synapses: fixed points are
+    unchanged (z = r there), but the Hopf moved and the cycles changed. The presets and numbers
+    below are for the synaptic model unless marked "delta synapses".
 - **Weight naming:** `w_XY` means **X onto Y**. `RDMWilsonCowan` and `SpinWilsonCowan` store
   `[[w_EE, w_IE], [w_EI, w_II]]` with rows as targets. Every weight in the scripts carries its
   arrow, e.g. `w_IE=-1200.0,  # I→E`.
@@ -35,26 +37,38 @@ says. Placing them by linear stability alone failed (see "What did not work").
 All of them are **Fig. 5 as published** (w(E→E) = w(E→I) = 960, w(I→E) = w(I→I) = −1200
 mV·ms, E_exc = E_inh = 24 mV), with only w(E→I) moved.
 
-Along this cut the mean field has one Hopf, at **J_H = 885.98 mV·ms**: 19.91 Hz, with
-r_E = 21.75 Hz and r_I = 18.69 Hz at the crossing. The fixed point is unstable **below** J_H.
-- The cycle grows continuously from J_H.
-- The silent start and a start 1 % off the fixed point agree at every point of the cut, so
-  there's no bistability.
-- The onset regime is narrow. r_E max passes the 1/t_abs = 250 Hz ceiling near 0.94·J_H, and
-  r_max converges in dt only down to about 0.97·J_H. Hence presets 1–3 % from J_H.
+Along this cut the mean field has two Hopfs, and the fixed point is unique everywhere
+(w(E→I) from 0 to 3840):
+- **J_H = 913.69 mV·ms**: 19.25 Hz, with r_E = 19.78 Hz and r_I = 18.00 Hz at the crossing.
+  The fixed point is unstable **below** J_H. 913.72 / 913.69 / 913.67 at dt = 0.2 / 0.1 /
+  0.05: converged. (Delta synapses: 885.98, 19.91 Hz.)
+- A second Hopf near **291** (57.9 Hz, r_E = 85.5 Hz), unstable **above**: the fixed point is
+  stable again at small w(E→I), which with delta synapses was an unstable focus. Not converged
+  in dt: 303.0 / 291.1 / 283.9.
 
-| preset | w(E→I) | /J_H | mean-field state |
+From J_H downwards:
+- **Supercritical.** The cycle grows continuously from J_H, its swing as √(J_H − w). The silent
+  start and a start 1 % off the fixed point agree from 910 down to 700; above J_H both reach
+  the fixed point, so no cycle coexists with it.
+- **Wide.** r_E max reaches the 1/t_abs = 250 Hz ceiling only near 705 (dt = 0.1) to 716
+  (dt = 0.05), about 0.77·J_H (delta synapses: 0.94·J_H). Every point from 912 down to 700
+  passes the resolution rule below, with σ first order in dt and within 0.2–2 % of its dt → 0
+  limit at dt = 0.05.
+- **No burst preset.** The synaptic filter leaves no unresolved bursts on this range: past the
+  ceiling it is the same cycle, still resolved. Nothing between 291 and 700 has been run.
+
+| preset | w(E→I) | /J_H | mean-field state (dt = 0.1) |
 |---|---|---|---|
-| `EI-async` (= `EI-fig5`) | 960 | 1.084 | stable fixed point, μ = −0.0365 /ms, 16.913 Hz both |
-| `EI-onset` | 875 | 0.988 | small cycle, r_E 7.3–62 Hz, period 50.0 ms |
-| `EI-cycle` | 865 | 0.976 | cycle, r_E 4.9–97 Hz, period 49.8 ms |
-| `EI-burst` | 800 | 0.903 | bursts past the ceiling, r_E up to 678 Hz; **not dt-resolved** |
+| `EI-async` (= `EI-fig5`) | 960 | 1.051 | stable fixed point, μ = −0.021 /ms, 16.913 Hz both |
+| `EI-onset` | 900 | 0.985 | small cycle, r_E 3.4–56 Hz, period 51.6 ms |
+| `EI-cycle` | 850 | 0.930 | cycle, r_E 0.5–123 Hz, period 50.6 ms |
 
-The presets are defined in `scripts/mf_vs_sm.py` (`EI_POINTS`); the onset, cycle and burst presets are
+The presets are defined in `scripts/mf_vs_sm.py` (`EI_POINTS`); the onset and cycle presets are
 copied into `scripts/ei_sigma_order.py`.
 
 ### Mean field against spins
 
+**Delta synapses, with the old presets (onset 875, cycle 865, burst 800); to be rerun.**
 Per-population rate r̄ (Hz) and entropy production σ (nats/neuron/s). Mean-field averages run
 over whole cycles of r_E; spin averages over the whole 2000 ms.
 
@@ -72,9 +86,15 @@ over whole cycles of r_E; spin averages over the whole 2000 ms.
 
 | preset | period order | σ_E order | r_max,E (Hz) | H_rev remainder E / I (finer halving) | verdict |
 |---|---|---|---|---|---|
-| EI-onset | 1.00 | 0.86 | 57.6 / 62.2 / 65.0 | −0.23 / +0.057 | resolved |
-| EI-cycle | 0.90 | 0.77 | 87.0 / 97.4 / 104.3 | −0.19 / +0.161 | resolved |
-| EI-burst | out of range | 0.34 | 428 / 678 / 1021 | +1.06 / +1.90 | **unresolved** |
+| EI-onset | 0.92 | 0.87 | 55.3 / 56.1 / 56.5 | −0.025 / +0.007 | resolved |
+| EI-cycle | 1.03 | 1.01 | 119.6 / 123.3 / 125.3 | −0.025 / +0.059 | resolved |
+
+σ_E at dt = 0.2 / 0.1 / 0.05: 1.609 / 1.652 / 1.675 (onset) and 13.82 / 13.94 / 14.00
+(cycle) nats/neuron/s; σ_I 1.400 / 1.437 / 1.457 and 13.61 / 13.76 / 13.83.
+
+With delta synapses (old presets): onset 875 and cycle 865 were resolved with σ_E orders
+0.86 and 0.77; burst 800 was unresolved (σ_E order 0.34, r_max,E 428 / 678 / 1021 Hz,
+remainders +1.06 / +1.90).
 
 **The resolution rule.** A preset is unresolved if any of these holds:
 - the period's observed order is outside [0.5, 3] or its differences change sign;
@@ -83,11 +103,12 @@ over whole cycles of r_E; spin averages over the whole 2000 ms.
 
 The 5 % threshold is for the presets. **It will probably be lowered for the paper.**
 
-For calibration, from the E1 reference:
+For calibration, from the E1 reference (delta synapses):
 - The resolved E1 points have small negative remainders.
 - E1-30-strong has +10.2 against r̄·ln 2 ≈ 33 (about 30 %), and E1-15-strong has +427.
-- EI-onset and EI-cycle carry a small positive remainder in I, 0.4 % and 1.2 % of r̄·ln 2,
-  which halves with each halving of dt. A strict sign rule would flag them.
+- EI-onset and EI-cycle carry a small positive remainder in I: 0.06 % and 0.45 % of r̄·ln 2
+  now (0.4 % and 1.2 % with delta synapses, halving with each halving of dt). A strict sign
+  rule would flag them.
 
 ## Collapse check (Fig. 5 as published)
 
@@ -96,11 +117,14 @@ mean field must collapse onto one population with J = 960 − 1200 = −240 mV·
 `I1-fig5-collapsed` in `scripts/mf_vs_sm.py`, `E1_POINTS`).
 - **Mean field:** r_E = r_I = 16.913 Hz = the single population. σ is round-off (about
   1e−13), 0 cycles, ISI CV 0.3548.
-- **Spins:** the single population gives 16.913 Hz with σ = 0.0018 nats/s. The E–I network
+- **Spins (delta synapses; to be rerun):** the single population gives 16.913 Hz with
+  σ = 0.0018 nats/s. The E–I network
   gives 16.96 / 16.94 Hz with σ = 0.19 / 0.15 nats/s, about 100× larger. **Not yet
   explained.** A first check would be how it scales with N.
 
 ## What did not work
+
+All with delta synapses.
 
 1. **The originally specified family:** w(I→I) = 0, E_exc = E_inh = 24, w(E→I) from 0 to 3840.
    - There is no crossing. I, driven by E_inh alone (≈ 24.5 Hz), silences E (r_E ≈ 0.003 Hz),
@@ -119,6 +143,9 @@ mean field must collapse onto one population with J = 960 − 1200 = −240 mV·
    0.75·J_H already lie in the unresolved bursts.
 
 ## How they were found
+
+Steps 1–4 placed the cut and the first presets with delta synapses (2026-11-19); step 5
+re-placed them for the exponential synapses (2026-12-02).
 
 1. **Coarse attractor map** (mean field, GPU batch via `RDMWilsonCowanBatch`; about 10 s per
    126 cells).
@@ -139,6 +166,19 @@ mean field must collapse onto one population with J = 960 − 1200 = −240 mV·
    - At w(E→I) = 0 the fixed point is an unstable focus (r_E = 112.0 Hz, μ = +0.271 /ms).
      Above J_H it is stable up to 3840 (μ between −0.052 and −0.056 /ms), and the
      r·t_abs = 0.5 cap is never reached.
+5. **Re-placement with τ_s = 3 / 6 ms** (mean field, dt = 0.1 unless stated):
+   - z is in the linearization: for a tangent in z alone the JVP of `state_map` matches a
+     central finite difference to 1e−11, and τ_s → 0 recovers the delta-synapse spectrum.
+   - `ei_bifurcations.py`: one fixed point over 0–3840 (μ between −0.011 and −0.034 /ms on
+     the stable sides); Hopfs at 291.06 (unstable above) and 913.69 (unstable below). Both
+     bisected again at dt = 0.2 and 0.05 (see "The presets").
+   - Silent start against 1 % off the fixed point (5 s + 2 s) from 1000 down to 700: the
+     same attractor everywhere but within 0.3 % of J_H, where both are still in transient.
+   - r_E max, r̄_E, r̄_I, period, σ and H_rev at dt = 0.2 / 0.1 / 0.05 (5 s + 2 s) for 21
+     values from 912 down to 700: all pass the resolution rule. Onset and cycle picked from
+     those, then confirmed by `ei_sigma_order.py` (1 s + 2 s).
+   - The old presets now reach: onset 875 (0.958·J_H) a cycle to 92 Hz, cycle 865 (0.947·J_H)
+     to 105 Hz, burst 800 (0.876·J_H) a resolved cycle to 175 Hz, Fig. 5 the fixed point.
 
 ## Tooling: `rdme.stability`
 
@@ -147,7 +187,7 @@ per question. The stationary closed forms and the overlap map F are in `rdme.equ
 
 | question | tool | device |
 |---|---|---|
-| fixed points of one system | `RDMNetwork.fixed_points()`: Newton from a lattice over the physical box [0, dt/t_abs]^M, plus the exact 1-D starts (`reduced_guesses`) for M = 2 with w(I→I) = 0; bracketing for M = 1 | CPU |
+| fixed points of one system | `RDMNetwork.fixed_points()`: Newton from a lattice over the physical box [0, dt/t_abs]^M, plus the exact 1-D starts (`reduced_guesses`) for M = 2 with w(I→I) = 0; bracketing over [0, dt/t_abs] for M = 1 (201 points: 1.25 Hz apart at t_abs = 4 ms) | CPU |
 | fixed points of a batch | `RDMNetwork.fp_sweep(chunk=...)`: Newton in chunks of 256 rows (`NEWTON_CHUNK`; one chunk of all rows is ~7× slower, since every row waits for the slowest), halved on out-of-memory (`run_chunked`) | GPU |
 | leading modes: μ, frequency | `RDMNetwork.leading_modes(m)` / `stability.leading_modes`, ARPACK | CPU |
 | growth rate where ARPACK fails | `RDMNetwork.leading_growth(m)` / `stability.leading_growth`, power iteration, one system or a batch | GPU for batches |
@@ -199,7 +239,12 @@ takes 49 s, against about 2 h with dense spectra.
 
 ## Open
 
-- Why the spin σ at EI-async/Fig. 5 is about 100× that of the collapsed single population.
+- The spin runs for the synaptic model: the mean field against spins table and the collapse
+  check are still the delta-synapse ones.
+- Why (delta synapses) the spin σ at EI-async/Fig. 5 is about 100× that of the collapsed single population.
 - Whether the E_inh = 15 Hopf is subcritical (needs a continuation of the cycle branch).
 - The H_rev threshold for the paper (5 % here).
 - The characteristic equation, for spectra where the leading modes are degenerate.
+- The cut between the second Hopf (~291) and 700: not run.
+- `find_bifurcations` bisects on single ARPACK solves, which twice latched onto a wrong
+  mode on E1 (2026-12-02); `leading_growth` would be the safer sign test.
