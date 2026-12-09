@@ -29,9 +29,9 @@ from rdme.setups import SYSTEMS as SETUPS
 
 # ── Parameters ────────────────────────────────────────────────────────────────
 
-# The systems, their points and their sweeps are rdme.setups. A sweep moves one parameter
-# through a named point, everything else fixed there; every point on its line is marked.
-SYSTEM, SWEEP = "EI", "w_EI-fig5"    # "E1", "J-E15" | "EI", "w_EI-fig5"
+# The systems, their points and their sweeps are rdme.setups. A sweep moves one coordinate
+# through an anchor, everything else fixed there; every point on its line is marked.
+SYSTEM, SWEEP = "EI", "fig5.w_EI"    # "E1", "E15.J" | "E1", "E30.J" | "EI", "fig5.w_EI"
 
 hazard  = "poisson_cloglog"
 IC      = "silent"
@@ -59,20 +59,21 @@ FIG  = Path(__file__).parent / "figures" / Path(__file__).stem / f"{SYSTEM}-{SWE
 SETUP  = SETUPS[SYSTEM]
 CUT    = SETUP.sweeps[SWEEP]
 VALUES = CUT.values()
-FIXED  = {k: v for k, v in SETUP.point(CUT.at).items() if k != CUT.axis}
+FIXED  = {k: v for k, v in SETUP.coords(CUT.at, CUT.chart).items() if k != CUT.axis}
 POPS   = SETUP.pops
 # the points on the cut and inside its range, name: value
-PRESETS = {n: p[CUT.axis] for n, p in SETUP.on_slice(CUT.at, (CUT.axis,)).items()
-           if CUT.lo <= p[CUT.axis] <= CUT.hi}
+PRESETS = {n: c[CUT.axis] for n, c in SETUP.on_slice(CUT.at, (CUT.axis,), CUT.chart).items()
+           if CUT.lo <= c[CUT.axis] <= CUT.hi}
 
 
 def model_kw() -> dict:
     return dict(FIXED, dt=dt, hazard=hazard)
 
 
-def build(v, device):
+def build(v, device, **kw):
     """ The cut's batch at the values v, for stability.scan_cut. """
-    return SETUP.batch(**model_kw(), **{CUT.axis: v}, device=device)
+    return SETUP.batch(**SETUP.params(dict(FIXED, **{CUT.axis: v}), CUT.chart), dt=dt,
+                       hazard=hazard, device=device, **kw)
 
 
 def cache(tag: str) -> Path:
@@ -91,7 +92,7 @@ if run_sim:
     if overwrite or not path.exists():
         print(f"{SYSTEM} {SWEEP}: {len(VALUES)} mean fields at dt={dt:g} on {DEVICE}.")
         t0 = time.time()
-        mf = SETUP.batch(**model_kw(), **{CUT.axis: VALUES}, ic=IC, tol=TOL, device=DEVICE)
+        mf = build(VALUES, DEVICE, ic=IC, tol=TOL)
         mf.trajectory(T=hlp.n_steps(T_EQUI, dt, name="T_EQUI"), pb=False)
         tr = mf.entropy_trajectory(T=hlp.n_steps(T_MEAS, dt, name="T_MEAS"), pb=False)
         hz = lambda x, x_tot: (torch.cat([x, x_tot[..., None]], -1) if M > 1 else x) / dt * 1e3

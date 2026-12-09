@@ -18,9 +18,9 @@ from rdme.setups import SYSTEMS as SETUPS
 
 # per system: the points of rdme.setups to run, and the run lengths (T_equi, T_meas), ms
 RUNS = {
-    "E1": dict(points=("E1-15-onset", "E1-15-cycle", "E1-30-onset", "E1-30-cycle"),
+    "E1": dict(points=("E15.J.onset", "E15.J.cycle", "E30.J.onset", "E30.J.cycle"),
                t=(5000.0, 3000.0)),
-    "EI": dict(points=("EI-onset", "EI-cycle"),   # along w(E→I) through Fig. 5
+    "EI": dict(points=("fig5.w_EI.onset", "fig5.w_EI.cycle"),
                t=(1000.0, 2000.0)),
 }
 SYSTEM = "EI"    # "E1" | "EI"

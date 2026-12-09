@@ -59,9 +59,9 @@ From J_H downwards:
 
 | preset | w(E→I) | /J_H | mean-field state (dt = 0.1) |
 |---|---|---|---|
-| `EI-async` (= `EI-fig5`) | 960 | 1.051 | stable fixed point, μ = −0.021 /ms, 16.913 Hz both |
-| `EI-onset` | 900 | 0.985 | small cycle, r_E 3.4–56 Hz, period 51.6 ms |
-| `EI-cycle` | 850 | 0.930 | cycle, r_E 0.5–123 Hz, period 50.6 ms |
+| `fig5.w_EI.async` (= `fig5`) | 960 | 1.051 | stable fixed point, μ = −0.021 /ms, 16.913 Hz both |
+| `fig5.w_EI.onset` | 900 | 0.985 | small cycle, r_E 3.4–56 Hz, period 51.6 ms |
+| `fig5.w_EI.cycle` | 850 | 0.930 | cycle, r_E 0.5–123 Hz, period 50.6 ms |
 
 The presets are defined in `src/rdme/setups.py` (`EI`), which every script reads them from.
 
@@ -73,9 +73,9 @@ over whole cycles of r_E; spin averages over the whole 2000 ms.
 
 | preset | MF r̄_E / r̄_I | spin r̄_E / r̄_I | MF σ_E / σ_I | spin σ_E / σ_I | period MF / spins (ms) |
 |---|---|---|---|---|---|
-| EI-async | 16.913 / 16.913 | 16.959 / 16.941 | −4e−13 (round-off) | 0.191 / 0.150 | n/a |
-| EI-onset | 21.855 / 18.722 | 21.859 / 18.727 | 4.77 / 4.38 | 5.11 / 4.62 | 50.0 / 50.0 |
-| EI-cycle | 21.957 / 18.737 | 21.933 / 18.712 | 10.24 / 8.58 | 9.60 / 8.08 | 49.8 / 50.0 |
+| fig5.w_EI.async | 16.913 / 16.913 | 16.959 / 16.941 | −4e−13 (round-off) | 0.191 / 0.150 | n/a |
+| fig5.w_EI.onset | 21.855 / 18.722 | 21.859 / 18.727 | 4.77 / 4.38 | 5.11 / 4.62 | 50.0 / 50.0 |
+| fig5.w_EI.cycle | 21.957 / 18.737 | 21.933 / 18.712 | 10.24 / 8.58 | 9.60 / 8.08 | 49.8 / 50.0 |
 | EI-burst | 23.308 / 18.977 | 23.425 / 18.985 | 52.4 / 34.0 | 53.0 / 34.2 | 47.0 / 23.5* |
 
 \*The Fourier peak of the spin trace is the first harmonic (23.5 ≈ 47.0 / 2). The mean ISI
@@ -85,8 +85,8 @@ over whole cycles of r_E; spin averages over the whole 2000 ms.
 
 | preset | period order | σ_E order | r_max,E (Hz) | H_rev remainder E / I (finer halving) | verdict |
 |---|---|---|---|---|---|
-| EI-onset | 0.92 | 0.87 | 55.3 / 56.1 / 56.5 | −0.025 / +0.007 | resolved |
-| EI-cycle | 1.03 | 1.01 | 119.6 / 123.3 / 125.3 | −0.025 / +0.059 | resolved |
+| fig5.w_EI.onset | 0.92 | 0.87 | 55.3 / 56.1 / 56.5 | −0.025 / +0.007 | resolved |
+| fig5.w_EI.cycle | 1.03 | 1.01 | 119.6 / 123.3 / 125.3 | −0.025 / +0.059 | resolved |
 
 σ_E at dt = 0.2 / 0.1 / 0.05: 1.609 / 1.652 / 1.675 (onset) and 13.82 / 13.94 / 14.00
 (cycle) nats/neuron/s; σ_I 1.400 / 1.437 / 1.457 and 13.61 / 13.76 / 13.83.
@@ -105,15 +105,15 @@ The 5 % threshold is for the presets. **It will probably be lowered for the pape
 For calibration, from the E1 reference (delta synapses):
 - The resolved E1 points have small negative remainders.
 - E1-30-strong has +10.2 against r̄·ln 2 ≈ 33 (about 30 %), and E1-15-strong has +427.
-- EI-onset and EI-cycle carry a small positive remainder in I: 0.06 % and 0.45 % of r̄·ln 2
+- fig5.w_EI.onset and fig5.w_EI.cycle carry a small positive remainder in I: 0.06 % and 0.45 % of r̄·ln 2
   now (0.4 % and 1.2 % with delta synapses, halving with each halving of dt). A strict sign
   rule would flag them.
 
 ## Collapse check (Fig. 5 as published)
 
 With identical neurons and equal weight rows, both populations receive the same input, so the
-mean field must collapse onto one population with J = 960 − 1200 = −240 mV·ms (preset
-`I1-fig5-collapsed` in `scripts/standalone.py`, `E1_POINTS`).
+mean field must collapse onto one population with J = 960 − 1200 = −240 mV·ms (anchor
+`fig5_collapsed` of `E1` in `rdme.setups`).
 - **Mean field:** r_E = r_I = 16.913 Hz = the single population. σ is round-off (about
   1e−13), 0 cycles, ISI CV 0.3548.
 - **Spins (delta synapses; to be rerun):** the single population gives 16.913 Hz with
@@ -234,13 +234,13 @@ takes 49 s, against about 2 h with dense spectra.
 | `scripts/standalone.py` | one system (`SYSTEM = "E1"` or `"EI"`) and one preset, mean field against spins: conventions table per population, rate and σ against time, the attractor in (r_E, r_I) with the fixed points, age distributions |
 | `scripts/EI_bifurcations.py` | the bifurcations along w(E→I), via `stability.scan_cut` and `find_bifurcations` |
 | `scripts/sigma_order.py`, `SYSTEM = "EI"` | dt-order of the oscillating presets; tables and phase profiles in `scripts/figures/sigma_order/EI/` |
-| `src/rdme/setups.py`, `E1` | holds `I1-fig5-collapsed` for the collapse check (run it with `scripts/standalone.py`, `SYSTEM = "E1"`) |
+| `src/rdme/setups.py`, `E1` | holds `fig5_collapsed` for the collapse check (run it with `scripts/standalone.py`, `SYSTEM = "E1"`) |
 
 ## Open
 
 - The spin runs for the synaptic model: the mean field against spins table and the collapse
   check are still the delta-synapse ones.
-- Why (delta synapses) the spin σ at EI-async/Fig. 5 is about 100× that of the collapsed single population.
+- Why (delta synapses) the spin σ at Fig. 5 (`fig5`) is about 100× that of the collapsed single population.
 - Whether the E_inh = 15 Hopf is subcritical (needs a continuation of the cycle branch).
 - The H_rev threshold for the paper (5 % here).
 - The characteristic equation, for spectra where the leading modes are degenerate.

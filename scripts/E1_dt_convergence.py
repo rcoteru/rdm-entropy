@@ -16,7 +16,7 @@ from rdme.setups import E1
 # ── Parameters ────────────────────────────────────────────────────────────────
 
 # two of the E1 points of rdme.setups, a fixed point and a cycle
-POINTS = {n: E1.point(n) for n in ("E1-15-async", "E1-15-cycle")}
+POINTS = {n: E1.point(n) for n in ("E15.J.async", "E15.J.cycle")}
 
 HAZARDS = ("poisson_cloglog", "poisson_logit")
 IC      = "silent"

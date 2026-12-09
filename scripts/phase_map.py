@@ -29,12 +29,10 @@ from rdme.setups import SYSTEMS as SETUPS
 
 # ── Parameters ────────────────────────────────────────────────────────────────
 
-# The systems, their points and their sweeps are rdme.setups. A map moves two parameters
-# (x, y) through a named point, everything else fixed there, over the axes' ranges in
+# The systems, their points, sweeps and maps are rdme.setups. A map moves two coordinates
+# (x, y) through an anchor, everything else fixed there, over the axes' ranges in
 # rdme.setups; every point in its plane is marked and every sweep lying in it drawn.
-MAPS = {"E1": dict(axes=("E", "J"), at="E1-15-cycle"),
-        "EI": dict(axes=("w_EI", "w_EE"), at="EI-fig5")}
-SYSTEM = "EI"    # "E1" | "EI"
+SYSTEM, MAP = "EI", "fig5.w_EI.w_EE"    # "E1", "E15.E.J" | "EI", "fig5.w_EI.w_EE"
 N_GRID = 41      # cells per axis
 
 hazard  = "poisson_cloglog"
@@ -61,18 +59,20 @@ overwrite = False   # the hash covers every parameter, so this is only for a cha
 
 ROOT = Path(__file__).parents[1]
 SETUP    = SETUPS[SYSTEM]
-AT       = MAPS[SYSTEM]["at"]
-XK, YK   = MAPS[SYSTEM]["axes"]
+MP       = SETUP.maps[MAP]
+AT       = MP.at
+XK, YK   = MP.axes
 XA, YA   = SETUP.axes[XK], SETUP.axes[YK]
 XS, YS   = torch.linspace(XA.lo, XA.hi, N_GRID), torch.linspace(YA.lo, YA.hi, N_GRID)
-FIXED    = {k: v for k, v in SETUP.point(AT).items() if k not in (XK, YK)}
+FIXED    = {k: v for k, v in SETUP.coords(AT, MP.chart).items() if k not in (XK, YK)}
 POPS     = SETUP.pops
-PLANE    = SETUP.on_slice(AT, (XK, YK))
+PLANE    = SETUP.on_slice(AT, (XK, YK), MP.chart)
 # the points in the plane and inside the map, name: (x, y); the sweeps lying in it
-PRESETS  = {n: (p[XK], p[YK]) for n, p in PLANE.items()
-            if XA.lo <= p[XK] <= XA.hi and YA.lo <= p[YK] <= YA.hi}
-SWEEPS   = {n: sw for n, sw in SETUP.sweeps.items() if sw.axis in (XK, YK) and sw.at in PLANE}
-NAME     = f"{SYSTEM}-{XK}-{YK}"
+PRESETS  = {n: (c[XK], c[YK]) for n, c in PLANE.items()
+            if XA.lo <= c[XK] <= XA.hi and YA.lo <= c[YK] <= YA.hi}
+SWEEPS   = {n: sw for n, sw in SETUP.sweeps.items()
+            if sw.chart is MP.chart and sw.axis in (XK, YK) and sw.at in PLANE}
+NAME     = f"{SYSTEM}-{MAP}"
 FIG      = Path(__file__).parent / "figures" / Path(__file__).stem / NAME
 
 
@@ -86,8 +86,8 @@ def batch(idx: torch.Tensor, device: str, **kw):
     """ The map's model at the cells idx (flat indices). """
     X, Y = grid()
     i = idx.long().cpu()
-    return SETUP.batch(**FIXED, **{XK: X[i], YK: Y[i]}, dt=dt, hazard=hazard, device=device,
-                       **kw)
+    return SETUP.batch(**SETUP.params(dict(FIXED, **{XK: X[i], YK: Y[i]}), MP.chart), dt=dt,
+                       hazard=hazard, device=device, **kw)
 
 
 def cache(tag: str) -> Path:
@@ -196,7 +196,7 @@ if run_plot:
             ax.contour(xs, ys, n_fp, levels=np.arange(n_fp.min(), n_fp.max()) + 0.5,
                        colors="w", linewidths=1.2, linestyles="--")
         for sw in SWEEPS.values():
-            p = SETUP.point(sw.at)
+            p = PLANE[sw.at]
             if sw.axis == XK:
                 ax.plot([sw.lo, sw.hi], [p[YK]] * 2, color="c", lw=1, ls=":")
             else:

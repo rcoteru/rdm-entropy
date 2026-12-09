@@ -30,7 +30,7 @@ SYSTEMS = {
 }
 
 SYSTEM = "EI"           # "E1" | "EI"
-NAME   = "EI-cycle"     # one of that system's points in rdme.setups
+NAME   = "fig5.w_EI.cycle"   # one of that system's points in rdme.setups
 
 N       = 20000     # spins in the network model
 hazard  = "poisson_cloglog"   # "poisson_cloglog" | "poisson_logit" | "bernoulli"
