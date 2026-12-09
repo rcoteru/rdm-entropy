@@ -6,7 +6,7 @@ import dataclasses
 import pytest
 import torch
 
-from rdme.setups import EI, SYSTEMS, Axis, Chart, Mark, Sweep
+from rdme.setups import EI, SYSTEMS, Axis, Chart, Sweep
 
 
 def test_every_name_resolves_to_a_full_parameter_set():
@@ -32,7 +32,7 @@ def _from(p):
 GAIN = Chart(("J", "g"), _to, _from)
 EIG = dataclasses.replace(EI, axes=EI.axes | {"g": Axis("g", 0.0, 2.0)}, sweeps=(
     *EI.sweeps.values(),
-    Sweep("fig5", "g", 1.0, 1.5, 6, chart=GAIN, marks={"onset": Mark(1.1, "")}),
+    Sweep("fig5", "g", 1.0, 1.5, 6, chart=GAIN, marks={"onset": 1.1}),
 ))
 
 
