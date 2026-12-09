@@ -9,7 +9,7 @@ import torch
 
 import rdme.stability as stab
 from conftest import SETTLED
-from rdme.mean_field import RDMWilsonCowan, RDMWilsonCowanPoints
+from rdme.mean_field import RDMIsingModelPoints, RDMWilsonCowan, RDMWilsonCowanPoints
 
 # The Schwalger 2017 Fig. 5 neuron, identical for E and I; dt = 0.2 keeps Q ~ 1000
 FIG5 = dict(beta_E=0.4, beta_I=0.4, theta_E=15.0, theta_I=15.0, tau_m_E=20.0, tau_m_I=20.0,
@@ -103,6 +103,21 @@ def test_a_hopf_on_the_fig5_cut():
     assert 895.0 < lm[0]["value"] < 935.0
     assert 15.0 < lm[0]["freq_hz"] < 25.0
     assert abs(lm[0]["mu"]) < 2e-3
+
+
+def test_mode_at_takes_the_leading_of_crowded_pairs():
+    """ E1 at J = 500, beta = 1.6 (tau_s = 3, dt = 0.1): two pairs within 0.1 % in modulus
+    per step, ~170 Hz with mu ~ +0.005 /ms leading and ~72 Hz with mu ~ -0.005 behind it.
+    ARPACK at k = 2 returned the second (2026-12-09). """
+    def build(v, device):
+        v = torch.as_tensor(v, dtype=torch.float64).reshape(-1)
+        full = lambda x: torch.full(v.shape, x, dtype=torch.float64)
+        return RDMIsingModelPoints(J=full(500.0), E=full(15.0), beta=v, theta=full(15.0),
+                                   tau_m=full(20.0), u_r=0.0, tau_s=3.0, nu0=0.01, t_abs=4.0,
+                                   dt=0.1, hazard="poisson_cloglog", device=device)
+    m = stab.scan_cut(build, [1.6], device="cpu")[0]["m"][0]
+    o = stab._mode_at(build, 1.6, m)
+    assert o["mu"] > 0 and 160.0 < abs(o["omega"]) / (2 * math.pi) * 1e3 < 180.0
 
 
 def _rates(r_E: torch.Tensor) -> torch.Tensor:

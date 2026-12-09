@@ -543,10 +543,11 @@ def _fixed_points_at(build, value: float, extra: torch.Tensor | None = None) -> 
 
 def _mode_at(build, value: float, m_near: torch.Tensor) -> dict:
     """ The fixed point of the single system at `value` nearest m_near, with its leading mode
-    from ARPACK (CPU). """
+    from ARPACK (CPU). k = 6, not 2: with two pairs close in modulus, k = 2 can converge on
+    the second (E1 at J = 500, beta = 1.6, dt = 0.1: test_stability). """
     sys = _single(build, value)
     m = min(_fixed_points_at(build, value, m_near), key=lambda r: float((r - m_near.cpu()).norm()))
-    o = leading_modes(sys.state_map, sys.flatten_state(*sys.fp_state(m)), sys.dt, k=2)
+    o = leading_modes(sys.state_map, sys.flatten_state(*sys.fp_state(m)), sys.dt, k=6)
     return dict(value=value, m=m, r=m / sys.dt * 1e3, mu=float(o["mu"][0]),
                 omega=float(o["omega"][0]), dt=sys.dt)
 
