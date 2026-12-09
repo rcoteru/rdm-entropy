@@ -624,19 +624,22 @@ def find_bifurcations(scan: list[dict], build, tol: float = 0.01) -> list[dict]:
 # near a fixed point): linear stability says nothing about which attractor a start lands on, nor
 # about a cycle coexisting with a stable fixed point -- the reason the first E-I presets failed.
 
-ATTRACTORS = ("async", "cycle", "burst", "settling")
+ATTRACTORS = ("async", "cycle", "settling")
 
 
-def classify_attractor(r: torch.Tensor, ceiling: float, pop: int = 0,
+def classify_attractor(r: torch.Tensor, pop: int = 0,
                        amp_tol: float = 0.05, ratio_tol: float = 0.05) -> list[str]:
     """ One of ATTRACTORS per system, from recorded rates r (*b, T, M) in Hz:
 
       async     the peak-to-peak of population `pop` is below amp_tol of its mean: settled.
-      burst     oscillating, and some population peaks above `ceiling` (e.g. 1/t_abs).
-      cycle     oscillating below the ceiling, the last and first cycles' amplitudes within
-                ratio_tol (analysis.cycle_amplitude_ratio).
-      settling  oscillating below the ceiling, the amplitude still moving: ringing onto a fixed
-                point or growing towards a cycle -- record longer.
+      cycle     oscillating, the last and first cycles' amplitudes within ratio_tol
+                (analysis.cycle_amplitude_ratio).
+      settling  oscillating, the amplitude still moving: ringing onto a fixed point or growing
+                towards a cycle -- record longer.
+
+    No class for peaks above 1/t_abs: with the synaptic filter those are narrow but resolved
+    cycles (burst FWHM 0.5-2 ms, sigma converging at first order in dt; checked on both phase
+    maps 2026-12-09), not mass collapsing into one bin.
 
     Returns a flat list over the leading axes, in their row-major order. """
     flat = r.reshape((-1,) + r.shape[-2:])
@@ -645,8 +648,6 @@ def classify_attractor(r: torch.Tensor, ceiling: float, pop: int = 0,
         y = x[:, pop]
         if float(y.max() - y.min()) < amp_tol * float(y.mean().abs().clamp_min(1e-12)):
             out.append("async")
-        elif float(x.max()) > ceiling:
-            out.append("burst")
         else:
             ratio = an.cycle_amplitude_ratio(y)
             out.append("cycle" if abs(ratio - 1) <= ratio_tol else "settling")

@@ -115,16 +115,16 @@ def test_attractor_classes():
     s = torch.sin(2 * math.pi * t / 50.0)
     r = torch.stack([_rates(20.0 + 0 * t),                                # async
                      _rates(20.0 + 10.0 * s),                             # cycle
-                     _rates(20.0 + 300.0 * s.clamp(min=0) ** 8),          # burst
+                     _rates(20.0 + 300.0 * s.clamp(min=0) ** 8),          # cycle, above 1/t_abs
                      _rates(20.0 + 10.0 * torch.exp(-t / 300.0) * s)])    # settling
-    assert stab.classify_attractor(r, ceiling=250.0) == ["async", "cycle", "burst", "settling"]
+    assert stab.classify_attractor(r) == ["async", "cycle", "cycle", "settling"]
 
 
 def test_resolve_settling():
     """ Decaying onto a stable fixed point is async, growing off an unstable one is a cycle;
     a trend the stability contradicts stays settling, and nothing else is touched. """
-    classes = ["settling", "settling", "settling", "settling", "burst"]
+    classes = ["settling", "settling", "settling", "settling", "cycle"]
     stable = torch.tensor([True, False, False, True, False])
     ratio = torch.tensor([0.5, 1.5, 0.5, 1.5, float("nan")])
     assert stab.resolve_settling(classes, stable, ratio) == \
-        ["async", "cycle", "settling", "settling", "burst"]
+        ["async", "cycle", "settling", "settling", "cycle"]

@@ -68,8 +68,8 @@ T_EQUI, T_MEAS = 5000.0, 2000.0   # ms; a long equilibration, since next to the 
                                   # cells relax over seconds (stability.resolve_settling)
 TILE    = 512               # cells per batch: bounds the host memory of the traces
 FP_TILE = 256               # cells per scan_cut: bounds the GPU memory of the power iteration
-SIG_CAP = 1e3               # nats / s, top of the sigma colour scale: deep in the bursts sigma
-                            # runs to 1e12 at dt = 0.1, unresolved there and drowning the rest
+SIG_CAP = 1e3               # nats / s, top of the sigma colour scale; the largest cells reach
+                            # a few 1e3 at dt = 0.1 (E1 4.4e3, EI 1.5e3), clipped
 DEVICE  = "cuda" if torch.cuda.is_available() else "cpu"
 
 run_sim   = True
@@ -126,7 +126,7 @@ if run_sim:
             hz = lambda v, v_tot: (torch.cat([v, v_tot[..., None]], -1) if M > 1 else v) / dt * 1e3
             r, s = hz(tr["m"], tr["m_tot"]), hz(tr["sigma"], tr["sigma_tot"])
             part = an.cycle_summary(r, s, dt)
-            part["attractor"] = stab.classify_attractor(r[..., :M], ceiling=1e3 / t_abs)
+            part["attractor"] = stab.classify_attractor(r[..., :M])
             parts.append(part)
             del tr, r, s
             print(f"  cells {k}..{min(k + TILE, n) - 1}: Q = {mf.Q}, "
@@ -156,7 +156,7 @@ if run_sim:
 # ── Analysis & Plot ───────────────────────────────────────────────────────────
 
 CLASSES = list(stab.ATTRACTORS)
-CLASS_COLORS = {"async": "0.8", "cycle": "#6fbf73", "burst": "#e06c5f", "settling": "#f2c94c"}
+CLASS_COLORS = {"async": "0.8", "cycle": "#6fbf73", "settling": "#f2c94c"}
 
 if run_plot:
     name, c = SYSTEM, MAPS[SYSTEM]

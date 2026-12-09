@@ -121,7 +121,7 @@ if run_sim:
         r, s = hz(tr["m"], tr["m_tot"]), hz(tr["sigma"], tr["sigma_tot"])   # (B, T, P)
         out = an.cycle_summary(r, s, dt)
         out |= {"values": c["values"], "Q": mf.Q,
-                "attractor": stab.classify_attractor(r[..., :M], ceiling=1e3 / t_abs),
+                "attractor": stab.classify_attractor(r[..., :M]),
                 "r_show": r[:, -hlp.n_steps(T_SHOW, dt, name="T_SHOW"):, 0].float()}
         hlp.save_atomic(out, path)
         print(f"  Q = {mf.Q}, {time.time() - t0:.1f} s. Saved to {path}.")
@@ -138,7 +138,7 @@ if run_sim:
 
 # ── Analysis & Plot ───────────────────────────────────────────────────────────
 
-CLASS_COLORS = {"async": "0.85", "cycle": "#cfe8cf", "burst": "#f4c7c3", "settling": "#fbeec1"}
+CLASS_COLORS = {"async": "0.85", "cycle": "#cfe8cf", "settling": "#fbeec1"}
 
 
 def shade(ax, x, classes):
