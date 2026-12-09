@@ -63,8 +63,7 @@ From J_H downwards:
 | `EI-onset` | 900 | 0.985 | small cycle, r_E 3.4–56 Hz, period 51.6 ms |
 | `EI-cycle` | 850 | 0.930 | cycle, r_E 0.5–123 Hz, period 50.6 ms |
 
-The presets are defined in `scripts/standalone.py` (`EI_POINTS`); the onset and cycle presets are
-copied into `scripts/EI_sigma_order.py`.
+The presets are defined in `src/rdme/setups.py` (`EI`), which every script reads them from.
 
 ### Mean field against spins
 
@@ -82,7 +81,7 @@ over whole cycles of r_E; spin averages over the whole 2000 ms.
 \*The Fourier peak of the spin trace is the first harmonic (23.5 ≈ 47.0 / 2). The mean ISI
 (1/r̄) is 45.8 ms for E and 53.4 ms for I at onset, against a 50 ms period.
 
-### dt-convergence (`EI_sigma_order.py`, mean field, dt = 0.2 / 0.1 / 0.05)
+### dt-convergence (`sigma_order.py`, `SYSTEM = "EI"`, mean field, dt = 0.2 / 0.1 / 0.05)
 
 | preset | period order | σ_E order | r_max,E (Hz) | H_rev remainder E / I (finer halving) | verdict |
 |---|---|---|---|---|---|
@@ -176,7 +175,7 @@ re-placed them for the exponential synapses (2026-12-02).
      same attractor everywhere but within 0.3 % of J_H, where both are still in transient.
    - r_E max, r̄_E, r̄_I, period, σ and H_rev at dt = 0.2 / 0.1 / 0.05 (5 s + 2 s) for 21
      values from 912 down to 700: all pass the resolution rule. Onset and cycle picked from
-     those, then confirmed by `EI_sigma_order.py` (1 s + 2 s).
+     those, then confirmed by `sigma_order.py` (1 s + 2 s).
    - The old presets now reach: onset 875 (0.958·J_H) a cycle to 92 Hz, cycle 865 (0.947·J_H)
      to 105 Hz, burst 800 (0.876·J_H) a resolved cycle to 175 Hz, Fig. 5 the fixed point.
 
@@ -234,8 +233,8 @@ takes 49 s, against about 2 h with dense spectra.
 |---|---|
 | `scripts/standalone.py` | one system (`SYSTEM = "E1"` or `"EI"`) and one preset, mean field against spins: conventions table per population, rate and σ against time, the attractor in (r_E, r_I) with the fixed points, age distributions |
 | `scripts/EI_bifurcations.py` | the bifurcations along w(E→I), via `stability.scan_cut` and `find_bifurcations` |
-| `scripts/EI_sigma_order.py` | dt-order of the oscillating presets; tables and phase profiles in `scripts/figures/EI-sigma_order/` |
-| `scripts/standalone.py`, `SYSTEM = "E1"` | holds `I1-fig5-collapsed` for the collapse check |
+| `scripts/sigma_order.py`, `SYSTEM = "EI"` | dt-order of the oscillating presets; tables and phase profiles in `scripts/figures/sigma_order/EI/` |
+| `src/rdme/setups.py`, `E1` | holds `I1-fig5-collapsed` for the collapse check (run it with `scripts/standalone.py`, `SYSTEM = "E1"`) |
 
 ## Open
 

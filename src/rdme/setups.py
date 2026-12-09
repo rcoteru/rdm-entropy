@@ -91,7 +91,7 @@ E1 = System(
         "fig3-E30": dict(J=0.0, E=30.0),
         # Only J and E change. J is set from the mean field's Hopf point J_H (bisection on
         # leading_growth, poisson_cloglog, dt = 0.1, 2026-12-02), unstable above; a single fixed
-        # point, no fold. The cycle points pass the dt rule of EI_sigma_order.py at dt
+        # point, no fold. The cycle points pass the dt rule of sigma_order.py at dt
         # 0.2/0.1/0.05 (period order in [0.5, 3], H_rev remainder within 5 % of r_mean ln 2);
         # sigma is first order in dt.
         # E = 15 mV: J_H = 294.45 (14.4 Hz, r 20.6 Hz; 296.79/294.45/293.19 at dt 0.2/0.1/0.05).
