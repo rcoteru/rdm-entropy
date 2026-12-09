@@ -187,6 +187,13 @@ E1 = System(
         "f3": dict(J=0.0, E=15.0),
         # f3 with half its escape noise, Delta_u = 1 mV
         "f3det": dict(J=0.0, E=15.0, beta=1.0),
+        # in the ~2 r* mode of f3.beta.J (2026-12-09): only the ~170 Hz pair unstable (mu =
+        # +0.0048 /ms; the ~72 Hz pair -0.005), a period-6 ms cycle at r* = 87 Hz that a silent
+        # start reaches only after seconds. Not resolved in dt: sigma 1.6/9.1/15 at dt
+        # 0.2/0.1/0.05; for mean field against spins at one dt. standalone.py, N = 2e4, dt =
+        # 0.1, 10 s from silent: r 85.83/85.84 Hz, sigma 9.112/9.120, period 5.968/5.967 ms
+        # (mean field / spins) (2026-12-10)
+        "f3fast": dict(J=500.0, E=15.0, beta=1.6),
     },
     axes={"J": Axis("J (mV ms)", 0.0, 600.0),
           "E": Axis("E (mV)", 0.0, 40.0),
@@ -201,7 +208,12 @@ E1 = System(
         # below, subcritical (the cycle coexists with the stable fixed point up to J ~353). Weakly unstable in between, mu <= 0.011 /ms. The onset and cycle marks pass
         # the dt rule of sigma_order.py at dt 0.2/0.1/0.05 (period order in [0.5, 3], H_rev
         # remainder within 5 % of r_mean ln 2); sigma is first order in dt (p 0.96, 0.97) and
-        # moves ~4 % from dt = 0.1 to 0.05 (2026-12-09). Range 0.44 .. 2.8 J_H
+        # moves ~4 % from dt = 0.1 to 0.05 (2026-12-09). dt_convergence.py to dt = 1/32: the
+        # cycle's sigma limit 15.70 (cloglog) / 15.84 (logit, not yet first order), r, r_max
+        # and period limits agree to < 1e-3. N_convergence.py at dt = 0.1: async converges as
+        # 1/N; at the cycle the spins sit +0.34 % in r and +0.55 % in sigma above the mean
+        # field from N ~3e3 to 1e5, not shrinking with N (z = 4.8 at 1e5) (2026-12-10).
+        # Range 0.44 .. 2.8 J_H
         Sweep("f3det", "J", 70.0, 450.0, 77,
               marks={"async": 79.79,     # 0.5 J_H: stable fixed point
                      "onset": 190.0,     # 1.19 J_H: cycle, r max ~50 Hz, sigma ~5.3

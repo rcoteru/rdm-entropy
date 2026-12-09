@@ -29,8 +29,8 @@ SYSTEMS = {
                       "E_exc": "E_exc", "E_inh": "E_inh"}),
 }
 
-SYSTEM = "EI"           # "E1" | "EI"
-NAME   = "f5.w_EI.cycle"   # one of that system's points in rdme.setups
+SYSTEM = "E1"           # "E1" | "EI"
+NAME   = "f3fast"          # one of that system's points in rdme.setups
 
 N       = 20000     # spins in the network model
 hazard  = "poisson_cloglog"   # "poisson_cloglog" | "poisson_logit" | "bernoulli"
@@ -42,8 +42,9 @@ dt     = 0.1       # ms, solver step; must divide t_abs
 TOL    = 1e-2      # truncation tolerance: sets the mean field's Q and the spin EPR's lookahead
 DEVICE = 'cpu'     # faster than cuda for a single system
 
-T_EQUI, T_MEAS = 1000.0, 2000.0  # ms: equilibration, then entropy recording; T_MEAS holds
-                                 # >= 30 periods on the oscillating presets
+T_EQUI, T_MEAS = 10000.0, 2000.0  # ms: equilibration, then entropy recording; T_MEAS holds
+                                  # >= 30 periods on the oscillating presets; T_EQUI long
+                                  # for f3fast, whose cycle grows at ~0.005 /ms
 STORE_SPIKES = False   # keep the spin raster of the recording, for the spin ISI CV;
                        # int8 (T_MEAS/dt, N): 400 MB at the defaults
 
