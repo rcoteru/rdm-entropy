@@ -38,7 +38,7 @@ run_plot = True
 # ── Paths, dicts & switches ──────────────────────────────────────────────────
 
 ROOT = Path(__file__).parents[1]
-FIG  = Path(__file__).parent / "figures" / "E1-dt_convergence"
+FIG  = Path(__file__).parent / "figures" / Path(__file__).stem / "E1"
 KEYS = ("m_tot", "sigma_tot")
 OBS  = {"sigma": "σ (nats / neuron / s)", "r_mean": "mean r (Hz)", "r_max": "max r (Hz)",
         "period": "period (ms)"}

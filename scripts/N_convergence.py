@@ -45,7 +45,7 @@ run_plot = True
 # ── Paths, dicts & switches ──────────────────────────────────────────────────
 
 ROOT = Path(__file__).parents[1]
-FIG  = Path(__file__).parent / "figures" / "E1-N_convergence"
+FIG  = Path(__file__).parent / "figures" / Path(__file__).stem / "E1"
 STEPS = (hlp.n_steps(T_EQUI, dt, name="T_EQUI"), hlp.n_steps(T_MEAS, dt, name="T_MEAS"))
 
 
