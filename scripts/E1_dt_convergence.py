@@ -11,16 +11,12 @@ import torch
 import rdme.analysis as an
 import rdme.helpers as hlp
 from rdme.mean_field import RDMIsingModel
+from rdme.setups import E1
 
 # ── Parameters ────────────────────────────────────────────────────────────────
 
-# two of the E1 points of standalone.py, a fixed point and a cycle (single excitatory population on the Schwalger 2017 Fig. 3
-# neuron with tau_s = 1 ms; J_H = 294.45 at E = 15 mV, 195.73 at E = 30 mV, dt = 0.1)
-NEURON = dict(beta=0.5, theta=15.0, tau_m=20.0, u_r=0.0, tau_s=1.0, nu0=0.01, t_abs=4.0)
-POINTS = {
-    "E1-15-async": dict(NEURON, J=147.23, E=15.0),    # 0.5 J_H, stable fixed point
-    "E1-15-cycle": dict(NEURON, J=400.0, E=15.0),     # 1.36 J_H
-}
+# two of the E1 points of rdme.setups, a fixed point and a cycle
+POINTS = {n: E1.point(n) for n in ("E1-15-async", "E1-15-cycle")}
 
 HAZARDS = ("poisson_cloglog", "poisson_logit")
 IC      = "silent"
@@ -116,7 +112,7 @@ if run_plot:
             for dt in DTS:
                 d = torch.load(cache(name, hazard, dt), weights_only=False)
                 tr = {k: v.double() for k, v in d["traj"].items()}
-                res = an.rate_and_epr(tr, dt, NEURON["t_abs"], cycles=True)
+                res = an.rate_and_epr(tr, dt, POINTS[name]["t_abs"], cycles=True)
                 a, b, n = an.cycle_window(res["r"])
                 V[hazard]["sigma"].append(res["sigma_mean"])
                 V[hazard]["r_mean"].append(res["r_mean"])

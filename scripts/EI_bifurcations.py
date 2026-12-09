@@ -11,27 +11,20 @@ import torch
 
 import rdme.stability as stab
 from rdme.mean_field import RDMWilsonCowanBatch
+from rdme.setups import EI
 
 # ── Parameters ────────────────────────────────────────────────────────────────
 
-# Schwalger, Deger & Gerstner 2017 Fig. 5 neuron (Delta_u = 2.5 mV), identical for E and I
-NEURON = dict(beta_E=0.4, beta_I=0.4, theta_E=15.0, theta_I=15.0,
-              tau_m_E=20.0, tau_m_I=20.0, u_r_E=0.0, u_r_I=0.0,
-              tau_s_E=3.0, tau_s_I=6.0)
-# w_XY is X onto Y (RDMWilsonCowan stores [[w_EE, w_IE], [w_EI, w_II]], rows = targets)
-FIXED = dict(w_EE=960.0,    # E→E
-             w_IE=-1200.0,  # I→E
-             w_II=-1200.0,  # I→I
-             E_exc=24.0, E_inh=24.0)
+# Schwalger, Deger & Gerstner 2017 Fig. 5 (rdme.setups "EI-fig5"), all but w(E→I)
+FIXED = {k: v for k, v in EI.point("EI-fig5").items() if k != "w_EI"}
 # Tried first, 2026-11-19: w(I→I) = 0 with E_inh = 24 (down to 18) has no crossing -- I,
 # driven by E_inh alone, silences E -- and with E_inh = 15 one Hopf at 448.52 whose cycle is
 # the large burst from the onset on, bistable with the fixed point below it: no gradual
 # transition to place presets on.
-E_RATIO = 0.8
 W_MAX, N_W = 3840.0, 81     # scan of w(E→I), mV ms: 0 .. 4 x 960
 R_CAP   = 0.5               # the scan ends where a stable rate reaches r t_abs = R_CAP
 
-hazard, nu0, t_abs = "poisson_cloglog", 0.01, 4.0
+hazard  = "poisson_cloglog"
 dt      = 0.1               # ms
 TOL     = 0.01              # mV ms, the bisection of each bifurcation
 PI_T    = 1000.0            # ms of power iteration per growth rate, after as long a burn-in
@@ -39,15 +32,14 @@ DEVICE  = "cuda" if torch.cuda.is_available() else "cpu"   # the batched scan's
 
 
 def build(w_EI: torch.Tensor, device: str):
-    return RDMWilsonCowanBatch(E_RATIO, w_EI=w_EI, **FIXED, **NEURON, dt=dt, hazard=hazard,
-                               nu0=nu0, t_abs=t_abs, device=device)
+    return RDMWilsonCowanBatch(**FIXED, w_EI=w_EI, dt=dt, hazard=hazard, device=device)
 
 
 # ── Scan ─────────────────────────────────────────────────────────────────────
 
 scan = stab.scan_cut(build, torch.linspace(0.0, W_MAX, N_W).tolist(), device=DEVICE, t_ms=PI_T)
 for k, s in enumerate(scan):
-    if any(mu < 0 and float(r.max()) * t_abs * 1e-3 >= R_CAP for mu, r in zip(s["mu"], s["r"])):
+    if any(mu < 0 and float(r.max()) * FIXED["t_abs"] * 1e-3 >= R_CAP for mu, r in zip(s["mu"], s["r"])):
         print(f"stop: a stable rate reaches r t_abs = {R_CAP} at w(E→I) = {s['value']:g}")
         scan = scan[:k + 1]
         break

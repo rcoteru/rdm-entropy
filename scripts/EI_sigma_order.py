@@ -13,37 +13,12 @@ import torch
 import rdme.analysis as an
 import rdme.helpers as hlp
 from rdme.mean_field import RDMWilsonCowan
+from rdme.setups import EI
 
 # ── Parameters ────────────────────────────────────────────────────────────────
 
-# the E-I presets of wc_mf_vs_sm.py (copied, with their comments there)
-NEURON = dict(beta_E=0.4, beta_I=0.4, theta_E=15.0, theta_I=15.0,
-              tau_m_E=20.0, tau_m_I=20.0, u_r_E=0.0, u_r_I=0.0,
-              tau_s_E=3.0, tau_s_I=6.0, nu0=0.01, t_abs=4.0)
-POINTS = {
-    # E-I presets along w(E→I) through Fig. 5. Neuron, w(E→E) = 960, w(I→E) = -1200,
-    # w(I→I) = -1200 and E_exc = E_inh = 24 mV all as published; only w(E→I) moves. With the
-    # 3/6 ms synapses the mean field has two Hopfs on this cut (EI_bifurcations.py,
-    # 2026-12-02): J_H = 913.69 (19.25 Hz; r_E 19.78 / r_I 18.00 Hz; 913.72/913.69/913.67 at
-    # dt 0.2/0.1/0.05), unstable BELOW, and a second near 291 (dt-sensitive), unstable above.
-    # The cycle grows continuously from J_H (supercritical: the silent start and a start 1 %
-    # off the fixed point agree), r_E max reaches the 1/t_abs = 250 Hz ceiling only near
-    # 0.77 J_H, and every point from 912 down to 700 is dt-resolved (period, sigma, H_rev at
-    # dt 0.2/0.1/0.05). No burst preset: the synaptic filter leaves no unresolved bursts there.
-    "EI-onset": dict(NEURON,
-                     w_EE=960.0,     # E→E
-                     w_EI=900.0,     # E→I; 0.985 J_H: small cycle, r_E max ~56 Hz
-                     w_IE=-1200.0,   # I→E
-                     w_II=-1200.0,   # I→I
-                     E_exc=24.0, E_inh=24.0),
-    "EI-cycle": dict(NEURON,
-                     w_EE=960.0,     # E→E
-                     w_EI=850.0,     # E→I; 0.930 J_H: cycle, r_E max ~123 Hz
-                     w_IE=-1200.0,   # I→E
-                     w_II=-1200.0,   # I→I
-                     E_exc=24.0, E_inh=24.0),
-}
-E_RATIO = 0.8
+# the E-I presets of rdme.setups along w(E→I) through Fig. 5
+POINTS = {n: EI.point(n) for n in ("EI-onset", "EI-cycle")}
 
 hazard  = "poisson_cloglog"
 IC      = "silent"
@@ -73,7 +48,7 @@ POPS = ("E", "I", "tot")
 
 
 def params(name: str, dt: float) -> dict:
-    return dict(POINTS[name], E_ratio=E_RATIO, dt=dt, hazard=hazard)
+    return dict(POINTS[name], dt=dt, hazard=hazard)
 
 
 def cache(name: str, dt: float) -> Path:

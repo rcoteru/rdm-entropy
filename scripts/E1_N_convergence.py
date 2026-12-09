@@ -13,17 +13,13 @@ import torch
 import rdme.analysis as an
 import rdme.helpers as hlp
 from rdme.mean_field import RDMIsingModel
+from rdme.setups import E1
 from rdme.spin_model import SpinIsingModel
 
 # ── Parameters ────────────────────────────────────────────────────────────────
 
-# two of the E1 points of standalone.py, a fixed point and a cycle (single excitatory population on the Schwalger 2017 Fig. 3
-# neuron with tau_s = 1 ms; J_H = 294.45 at E = 15 mV, 195.73 at E = 30 mV, dt = 0.1)
-NEURON = dict(beta=0.5, theta=15.0, tau_m=20.0, u_r=0.0, tau_s=1.0, nu0=0.01, t_abs=4.0)
-POINTS = {
-    "E1-15-async": dict(NEURON, J=147.23, E=15.0),    # 0.5 J_H, stable fixed point
-    "E1-15-cycle": dict(NEURON, J=400.0, E=15.0),     # 1.36 J_H
-}
+# two of the E1 points of rdme.setups, a fixed point and a cycle
+POINTS = {n: E1.point(n) for n in ("E1-15-async", "E1-15-cycle")}
 
 hazard  = "poisson_cloglog"
 IC      = "silent"          # the same start for both models
@@ -50,7 +46,6 @@ run_plot = True
 
 ROOT = Path(__file__).parents[1]
 FIG  = Path(__file__).parent / "figures" / "E1-N_convergence"
-T_ABS = NEURON["t_abs"]
 STEPS = (hlp.n_steps(T_EQUI, dt, name="T_EQUI"), hlp.n_steps(T_MEAS, dt, name="T_MEAS"))
 
 
@@ -150,7 +145,7 @@ if run_plot:
     for i, name in enumerate(POINTS):
         d = torch.load(cache(name), weights_only=False)
         res = an.rate_and_epr({"m_tot": d["m_tot"].double(),
-                               "sigma_tot": d["sigma_tot"].double()}, dt, T_ABS, cycles=True)
+                               "sigma_tot": d["sigma_tot"].double()}, dt, POINTS[name]["t_abs"], cycles=True)
         a, b, n = an.cycle_window(res["r"])
         MF = dict(r=res["r_mean"], var=float(res["r"][a:b].var()),
                   period=(b - a) * dt / n if n else float("nan"), sigma=res["sigma_mean"])
