@@ -16,7 +16,7 @@ from rdme.setups import E1
 # ── Parameters ────────────────────────────────────────────────────────────────
 
 # two of the E1 points of rdme.setups, a fixed point and a cycle
-POINTS = {n: E1.point(n) for n in ("E15.J.async", "E15.J.cycle")}
+POINTS = {n: E1.point(n) for n in ("f3det.J.async", "f3det.J.cycle")}
 
 HAZARDS = ("poisson_cloglog", "poisson_logit")
 IC      = "silent"
@@ -164,7 +164,7 @@ if run_plot:
     plt.close(fig)
 
     (FIG / "tables.txt").write_text(
-        f"E1_dt_convergence.py; mean field only; {HAZARDS}; {IC} start; dt {DTS}; "
+        f"dt_convergence.py; mean field only; {HAZARDS}; {IC} start; dt {DTS}; "
         f"T_equi {T_EQUI:g} ms, T_meas {T_MEAS:g} ms; averages over whole cycles "
         f"(analysis.cycle_window on r); orders and Richardson from analysis.observed_order / "
         f"richardson on the finest three steps with p in {P_RANGE}; converged below a relative spread of {RTOL:g}, "

@@ -8,8 +8,8 @@ parameter set, and on top of it
   charts   coordinates other than the model's own parameters, for a sweep or a map that
            moves several parameters at once (a fixed ratio, a family of weight matrices)
 
-Names are dotted paths built from that structure, never typed twice: an anchor `E15`, a
-sweep `E15.J`, a map `E15.E.J`, a mark `E15.J.onset`. No part of a name holds a dot, and a
+Names are dotted paths built from that structure, never typed twice: an anchor `f3det`, a
+sweep `f3det.J`, a map `f3det.E.J`, a mark `f3det.J.onset`. No part of a name holds a dot, and a
 mark is one of REGIMES. Notes are comments, and live with what they describe: the source
 above the anchor; the bifurcations, the dt behaviour, the script and the date above the
 sweep; one line per mark, `# <ratio> J_H: <attractor>, <one key number>`. Longer
@@ -176,44 +176,56 @@ def _same(a: dict, b: dict, skip: Sequence[str] = ()) -> bool:
 
 # Schwalger, Deger & Gerstner 2017, Fig. 3 neuron (E1): LIF with exponential escape noise,
 # c = 10 Hz, Delta_u = 2 mV, u_th = 15 mV, tau_m = 20 ms, t_ref = 4 ms; reset to rest (u_r = 0)
-# and exponential synapses of 3 ms (E) and 6 ms (I), Table 1. E1 uses tau_s = 1 ms instead: at
-# 3 ms its low-rate Hopf is gone (the only one left is near 118 Hz, dt-sensitive, with cycles
-# that reach the 250 Hz ceiling within ~8 % of J_H); at 1 ms the low-rate Hopf is back
+# and exponential synapses of 3 ms (E) and 6 ms (I), Table 1. At beta = 0.5 the low-rate Hopf
+# along J is gone (the only one left is near 118 Hz, dt-sensitive, with cycles that reach the
+# 250 Hz ceiling within ~8 % of J_H). It is back with less escape noise (f3det)
 E1 = System(
     mf=RDMIsingModel, sm=SpinIsingModel, batch=RDMIsingModelPoints, pops=("E",),
-    base=dict(beta=0.5, theta=15.0, tau_m=20.0, u_r=0.0, tau_s=1.0, nu0=0.01, t_abs=4.0),
+    base=dict(beta=0.5, theta=15.0, tau_m=20.0, u_r=0.0, tau_s=3.0, nu0=0.01, t_abs=4.0),
     anchors={
-        # Schwalger 2017 Fig. 3, uncoupled: 6.6 Hz / CV 0.66 at E = 15 mV, 37 Hz / CV 0.2 at 30
-        "E15": dict(J=0.0, E=15.0),
-        "E30": dict(J=0.0, E=30.0),
+        # Schwalger 2017 Fig. 3, uncoupled: 6.6 Hz / CV 0.66 at E = 15 mV
+        "f3": dict(J=0.0, E=15.0),
+        # f3 with half its escape noise, Delta_u = 1 mV
+        "f3det": dict(J=0.0, E=15.0, beta=1.0),
     },
     axes={"J": Axis("J (mV ms)", 0.0, 600.0),
           "E": Axis("E (mV)", 0.0, 40.0),
-          "beta": Axis("β (1/mV)", 0.2, 1.0),
+          "beta": Axis("β (1/mV)", 0.02, 2.0),
           "tau_s": Axis("τ_s (ms)", 0.5, 6.0),
           "tau_m": Axis("τ_m (ms)", 5.0, 40.0)},
     sweeps=by_name(
-        # J through the uncoupled anchors. Hopf at J_H, unstable above; a single fixed point,
-        # no fold (leading_growth bisection, poisson_cloglog, dt = 0.1, 2026-12-02). The cycle
-        # marks pass the dt rule of sigma_order.py at dt 0.2/0.1/0.05 (period order in
-        # [0.5, 3], H_rev remainder within 5 % of r_mean ln 2); sigma is first order in dt.
-        # E = 15 mV: J_H = 294.45 (14.4 Hz, r 20.6 Hz; 296.79/294.45/293.19 at dt
-        # 0.2/0.1/0.05). sigma moves ~7 % from dt = 0.1 to 0.05 at onset and cycle.
-        # Range 0.48 .. 1.7 J_H
-        Sweep("E15", "J", 140.0, 500.0, 73,
-              marks={"async": 147.23,    # 0.5 J_H: stable fixed point
-                     "onset": 350.0,     # 1.19 J_H: cycle, r max ~86 Hz
-                     "cycle": 400.0}),   # 1.36 J_H: cycle, r max ~159 Hz
-        # E = 30 mV: J_H = 195.73 (45.4 Hz, r 50.4 Hz; 207.04/195.73/190.76, dt-sensitive).
-        # sigma is resolved worse here: it moves ~31 % (onset) and ~24 % (cycle) from dt =
-        # 0.1 to 0.05. Range 0.46 .. 1.69 J_H; not yet run as a sweep
-        Sweep("E30", "J", 90.0, 330.0, 81,
-              marks={"async": 97.87,     # 0.5 J_H: stable fixed point
-                     "onset": 230.0,     # 1.18 J_H: cycle, r max ~110 Hz
-                     "cycle": 260.0}),   # 1.33 J_H: cycle, r max ~161 Hz
+        # J through f3det. Two Hopfs (scan_cut, dt = 0.1, 2026-12-09): J_H = 159.59 (11.2 Hz;
+        # 160.46/159.59/159.17 at dt 0.2/0.1/0.05), unstable above, supercritical (silent start
+        # and a start 0.1 % off the fixed point reach the same cycle, its amplitude growing
+        # from zero); and 347.83 (32.1 Hz; 336.52/347.83/354.21, dt-sensitive), unstable
+        # below, subcritical (the cycle coexists with the stable fixed point up to J ~353). Weakly unstable in between, mu <= 0.011 /ms. The onset and cycle marks pass
+        # the dt rule of sigma_order.py at dt 0.2/0.1/0.05 (period order in [0.5, 3], H_rev
+        # remainder within 5 % of r_mean ln 2); sigma is first order in dt (p 0.96, 0.97) and
+        # moves ~4 % from dt = 0.1 to 0.05 (2026-12-09). Range 0.44 .. 2.8 J_H
+        Sweep("f3det", "J", 70.0, 450.0, 77,
+              marks={"async": 79.79,     # 0.5 J_H: stable fixed point
+                     "onset": 190.0,     # 1.19 J_H: cycle, r max ~50 Hz, sigma ~5.3
+                     "cycle": 215.0}),   # 1.35 J_H: cycle, r max ~76 Hz, sigma ~15
     ),
     maps=by_name(
-        Map("E15", ("E", "J")),
+        # A closed low-rate Hopf island, E ~12.5-21 mV, J ~110-440 (widest at E ~15-20), the
+        # f3det.J line crossing it at 160-348; a high-rate unstable region above the diagonal
+        # from (E 25, J 600) to (E 40, J 390), the dt-sensitive ~2 r* mode; folds (the
+        # fixed-point count changes) at E <~ 13, J >~ 350. sigma <= 64 nats/s. dt = 0.1 only
+        # (phase_map.py, 2026-12-09)
+        Map("f3det", ("E", "J")),
+        # Hopf tongue from beta ~0.7 (J ~250-300), J ~85-350 at beta = 2; none at beta = 0.5
+        # for J <= 600. Above it a bistable band (silent starts reach cycles where the fixed
+        # point is stable) up to a second unstable region, J >~ 450 at beta >~ 1.2, ~100 Hz.
+        # Along J = 350 (a beta sweep, since dropped): the top edge is a subcritical Hopf at
+        # beta = 1.078 (33.8 Hz), a large cycle coexisting with the stable fixed point down to
+        # beta ~0.97 (silent start vs nudged fixed point, 7 s runs); period-1 cycles, no period
+        # doubling (burst peaks, 4 s); bursts resolved at dt = 0.1 up to beta ~2-3 (FWHM 0.8
+        # ms at 2), hence the beta range. Along J = 500 the high-rate region is a Hopf of a
+        # ~2 r* mode (~160 Hz, beta ~1.34), not resolved in dt: it moves to 1.28 at dt = 0.05,
+        # cycle sigma ~1.6/9.1/15 at dt 0.2/0.1/0.05, and the attractor reached from silent at
+        # beta = 1.9 changes with dt. dt = 0.1 only (phase_map.py, sweep.py, 2026-12-09)
+        Map("f3", ("beta", "J")),
     ),
 )
 
@@ -222,12 +234,6 @@ E1 = System(
 
 # NAMING: w_XY is X onto Y -- RDMWilsonCowan / SpinWilsonCowan store [[w_EE, w_IE],
 # [w_EI, w_II]] with rows = targets -- so every weight carries its arrow.
-
-_FIG5 = dict(w_EE=960.0,     # E→E
-             w_EI=960.0,     # E→I
-             w_IE=-1200.0,   # I→E
-             w_II=-1200.0,   # I→I
-             E_exc=24.0, E_inh=24.0)
 
 # Fig. 5 neuron, identical for E and I: the Fig. 3 one but Delta_u = 2.5 mV (beta = 0.4 /mV)
 EI = System(
@@ -240,7 +246,11 @@ EI = System(
         # Schwalger 2017 Fig. 5 as published. Identical neurons and equal rows: both
         # populations get the same input, so the mean field collapses onto one population
         # with J = 960 - 1200 = -240: E1 with beta = 0.4, tau_s = 3, J = -240, E = 24
-        "fig5": dict(_FIG5),
+        "f5": dict(w_EE=960.0,     # E→E
+                   w_EI=960.0,     # E→I
+                   w_IE=-1200.0,   # I→E
+                   w_II=-1200.0,   # I→I
+                   E_exc=24.0, E_inh=24.0),
     },
     axes={"w_EI": Axis("w(E→I) (mV ms)", 0.0, 1920.0),
           "w_EE": Axis("w(E→E) (mV ms)", 0.0, 1920.0)},
@@ -253,13 +263,13 @@ EI = System(
         # reaches the 1/t_abs = 250 Hz ceiling only near 0.77 J_H, and every value from 912
         # down to 700 is dt-resolved (period, sigma, H_rev at dt 0.2/0.1/0.05). No burst mark:
         # the synaptic filter leaves no unresolved bursts.
-        Sweep("fig5", "w_EI", 700.0, 1100.0, 81,
+        Sweep("f5", "w_EI", 700.0, 1100.0, 81,
               marks={"async": 960.0,     # 1.051 J_H: Fig. 5 itself, stable (mu = -0.0211 /ms)
                      "onset": 900.0,     # 0.985 J_H: small cycle, r_E max ~56 Hz
                      "cycle": 850.0}),   # 0.930 J_H: cycle, r_E max ~123 Hz
     ),
     maps=by_name(
-        Map("fig5", ("w_EI", "w_EE")),
+        Map("f5", ("w_EI", "w_EE")),
     ),
 )
 

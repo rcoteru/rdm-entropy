@@ -32,26 +32,26 @@ def _from(p):
 GAIN = Chart(("J", "g"), _to, _from)
 EIG = dataclasses.replace(
     EI, axes=EI.axes | {"g": Axis("g", 0.0, 2.0)}, sweeps=EI.sweeps | by_name(
-    Sweep("fig5", "g", 1.0, 1.5, 6, chart=GAIN, marks={"onset": 1.1})))
+    Sweep("f5", "g", 1.0, 1.5, 6, chart=GAIN, marks={"onset": 1.1})))
 
 
 def test_a_point_in_a_chart():
-    assert EIG.coords("fig5", GAIN)["J"] == 960.0
-    assert EIG.coords("fig5", GAIN)["g"] == pytest.approx(1.25)
-    p = EIG.point("fig5.g.onset")
+    assert EIG.coords("f5", GAIN)["J"] == 960.0
+    assert EIG.coords("f5", GAIN)["g"] == pytest.approx(1.25)
+    p = EIG.point("f5.g.onset")
     assert (p["w_EE"], p["w_EI"]) == (960.0, 960.0)
     assert p["w_IE"] == p["w_II"] == pytest.approx(-1056.0)
 
 
 def test_the_slice_holds_only_the_points_in_the_chart():
-    """ fig5.w_EI.onset has w(E→I) != w(E→E), so it is no (J, g) point. """
-    assert set(EIG.on_slice("fig5", ("g",), GAIN)) == {"fig5", "fig5.w_EI.async", "fig5.g.onset"}
+    """ f5.w_EI.onset has w(E→I) != w(E→E), so it is no (J, g) point. """
+    assert set(EIG.on_slice("f5", ("g",), GAIN)) == {"f5", "f5.w_EI.async", "f5.g.onset"}
     with pytest.raises(ValueError):
-        EIG.coords("fig5.w_EI.onset", GAIN)
+        EIG.coords("f5.w_EI.onset", GAIN)
 
 
 def test_a_batch_along_a_chart_coordinate():
-    s = EIG.sweeps["fig5.g"]
+    s = EIG.sweeps["f5.g"]
     fixed = {k: v for k, v in EIG.coords(s.at, s.chart).items() if k != s.axis}
     mf = EIG.batch(**EIG.params(dict(fixed, g=s.values()), s.chart), dt=0.1,
                    hazard="poisson_cloglog")

@@ -18,12 +18,12 @@ from rdme.setups import SYSTEMS as SETUPS
 
 # per system: the points of rdme.setups to run, and the run lengths (T_equi, T_meas), ms
 RUNS = {
-    "E1": dict(points=("E15.J.onset", "E15.J.cycle", "E30.J.onset", "E30.J.cycle"),
+    "E1": dict(points=("f3det.J.onset", "f3det.J.cycle"),
                t=(5000.0, 3000.0)),
-    "EI": dict(points=("fig5.w_EI.onset", "fig5.w_EI.cycle"),
+    "EI": dict(points=("f5.w_EI.onset", "f5.w_EI.cycle"),
                t=(1000.0, 2000.0)),
 }
-SYSTEM = "EI"    # "E1" | "EI"
+SYSTEM = "E1"    # "E1" | "EI"
 
 hazard  = "poisson_cloglog"
 IC      = "silent"

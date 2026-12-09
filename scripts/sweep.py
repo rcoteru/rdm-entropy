@@ -31,7 +31,7 @@ from rdme.setups import SYSTEMS as SETUPS
 
 # The systems, their points and their sweeps are rdme.setups. A sweep moves one coordinate
 # through an anchor, everything else fixed there; every point on its line is marked.
-SYSTEM, SWEEP = "EI", "fig5.w_EI"    # "E1", "E15.J" | "E1", "E30.J" | "EI", "fig5.w_EI"
+SYSTEM, SWEEP = "E1", "f3det.J"  # "E1", "f3det.J" | "EI", "f5.w_EI"
 
 hazard  = "poisson_cloglog"
 IC      = "silent"

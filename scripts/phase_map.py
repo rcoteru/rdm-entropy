@@ -32,7 +32,7 @@ from rdme.setups import SYSTEMS as SETUPS
 # The systems, their points, sweeps and maps are rdme.setups. A map moves two coordinates
 # (x, y) through an anchor, everything else fixed there, over the axes' ranges in
 # rdme.setups; every point in its plane is marked and every sweep lying in it drawn.
-SYSTEM, MAP = "EI", "fig5.w_EI.w_EE"    # "E1", "E15.E.J" | "EI", "fig5.w_EI.w_EE"
+SYSTEM, MAP = "E1", "f3det.E.J"  # "E1", "f3det.E.J" | "E1", "f3.beta.J" | "EI", "f5.w_EI.w_EE"
 N_GRID = 41      # cells per axis
 
 hazard  = "poisson_cloglog"
@@ -45,8 +45,8 @@ T_EQUI, T_MEAS = 5000.0, 2000.0   # ms; a long equilibration, since next to the 
                                   # cells relax over seconds (stability.resolve_settling)
 TILE    = 512               # cells per batch: bounds the host memory of the traces
 FP_TILE = 256               # cells per scan_cut: bounds the GPU memory of the power iteration
-SIG_CAP = 1e3               # nats / s, top of the sigma colour scale; the largest cells reach
-                            # a few 1e3 at dt = 0.1 (E1 4.4e3, EI 1.5e3), clipped
+SIG_CAP = 1e5               # nats / s, top of the sigma colour scale; the largest cells reach
+                            # 64 (E1 f3det.E.J), 5.4e4 (E1 f3.beta.J), 1.5e3 (EI) at dt = 0.1
 DEVICE  = "cuda" if torch.cuda.is_available() else "cpu"
 
 run_sim   = True

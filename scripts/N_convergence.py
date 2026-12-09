@@ -19,7 +19,7 @@ from rdme.spin_model import SpinIsingModel
 # ── Parameters ────────────────────────────────────────────────────────────────
 
 # two of the E1 points of rdme.setups, a fixed point and a cycle
-POINTS = {n: E1.point(n) for n in ("E15.J.async", "E15.J.cycle")}
+POINTS = {n: E1.point(n) for n in ("f3det.J.async", "f3det.J.cycle")}
 
 hazard  = "poisson_cloglog"
 IC      = "silent"          # the same start for both models
@@ -211,7 +211,7 @@ if run_plot:
     plt.close(fig)
 
     (FIG / "tables.txt").write_text(
-        f"E1_N_convergence.py; {hazard}; dt {dt:g} ms; {IC} start; T_equi {T_EQUI:g} ms, "
+        f"N_convergence.py; {hazard}; dt {dt:g} ms; {IC} start; T_equi {T_EQUI:g} ms, "
         f"T_meas {T_MEAS:g} ms; N {NS}, seeds {SEEDS}; mean field over whole cycles "
         f"(analysis.cycle_window), spins plain averages with block errors (whole mean-field periods on a cycle), spin "
         f"period from analysis.noisy_cycles; z = (sigma - sigma_MF) / se\n\n"

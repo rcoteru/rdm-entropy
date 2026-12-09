@@ -15,8 +15,8 @@ from rdme.setups import EI
 
 # ── Parameters ────────────────────────────────────────────────────────────────
 
-# Schwalger, Deger & Gerstner 2017 Fig. 5 (rdme.setups "fig5"), all but w(E→I)
-FIXED = {k: v for k, v in EI.point("fig5").items() if k != "w_EI"}
+# Schwalger, Deger & Gerstner 2017 Fig. 5 (rdme.setups "f5"), all but w(E→I)
+FIXED = {k: v for k, v in EI.point("f5").items() if k != "w_EI"}
 # Tried first, 2026-11-19: w(I→I) = 0 with E_inh = 24 (down to 18) has no crossing -- I,
 # driven by E_inh alone, silences E -- and with E_inh = 15 one Hopf at 448.52 whose cycle is
 # the large burst from the onset on, bistable with the fixed point below it: no gradual
