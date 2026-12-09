@@ -10,7 +10,7 @@ side, frequency) and every saddle-node on the fixed-point count. With w(I→I) !
 import torch
 
 import rdme.stability as stab
-from rdme.mean_field import RDMWilsonCowanBatch
+from rdme.mean_field import RDMWilsonCowanPoints
 from rdme.setups import EI
 
 # ── Parameters ────────────────────────────────────────────────────────────────
@@ -32,7 +32,7 @@ DEVICE  = "cuda" if torch.cuda.is_available() else "cpu"   # the batched scan's
 
 
 def build(w_EI: torch.Tensor, device: str):
-    return RDMWilsonCowanBatch(**FIXED, w_EI=w_EI, dt=dt, hazard=hazard, device=device)
+    return RDMWilsonCowanPoints(**FIXED, w_EI=w_EI, dt=dt, hazard=hazard, device=device)
 
 
 # ── Scan ─────────────────────────────────────────────────────────────────────

@@ -9,7 +9,7 @@ import torch
 
 import rdme.stability as stab
 from conftest import SETTLED
-from rdme.mean_field import RDMWilsonCowan, RDMWilsonCowanBatch
+from rdme.mean_field import RDMWilsonCowan, RDMWilsonCowanPoints
 
 # The Schwalger 2017 Fig. 5 neuron, identical for E and I; dt = 0.2 keeps Q ~ 1000
 FIG5 = dict(beta_E=0.4, beta_I=0.4, theta_E=15.0, theta_I=15.0, tau_m_E=20.0, tau_m_I=20.0,
@@ -49,8 +49,8 @@ def test_leading_growth_matches_the_leading_mode(settled):
 def test_batched_leading_growth_is_each_systems():
     """ A batch iterates each row on its own: the same rates as the systems one at a time. """
     W = torch.tensor([860.0, 960.0])
-    mf = RDMWilsonCowanBatch(0.8, w_EE=960., w_EI=W, w_IE=-1200., w_II=-1200., E_exc=24.,
-                             E_inh=24., **FIG5)
+    mf = RDMWilsonCowanPoints(0.8, w_EE=960., w_EI=W, w_IE=-1200., w_II=-1200., E_exc=24.,
+                              E_inh=24., **FIG5)
     m = torch.stack([mf.select(b).fixed_points()[0] for b in range(2)])
     got = mf.leading_growth(m, t_ms=200.0)
     one = torch.stack([mf.select(b).leading_growth(m[b], t_ms=200.0) for b in range(2)])
@@ -59,8 +59,8 @@ def test_batched_leading_growth_is_each_systems():
 
 def test_fp_sweep_in_chunks_is_the_one_shot_sweep():
     W = torch.tensor([0.0, 400.0, 900.0])
-    mf = RDMWilsonCowanBatch(0.8, w_EE=960., w_EI=W, w_IE=-1200., w_II=-1200., E_exc=24.,
-                             E_inh=24., **FIG5)
+    mf = RDMWilsonCowanPoints(0.8, w_EE=960., w_EI=W, w_IE=-1200., w_II=-1200., E_exc=24.,
+                              E_inh=24., **FIG5)
     r1, ok1 = mf.fp_sweep(n_per_axis=4, chunk=None)
     r2, ok2 = mf.fp_sweep(n_per_axis=4, chunk=5)
     assert torch.equal(ok1, ok2)
@@ -94,8 +94,8 @@ def test_a_hopf_on_the_fig5_cut():
     ~886 with instantaneous synapses) in a Hopf at ~20 Hz: one crossing, unstable below, with
     a ~zero growth rate where it is located. """
     def build(v, device):
-        return RDMWilsonCowanBatch(0.8, w_EE=960., w_EI=v, w_IE=-1200., w_II=-1200.,
-                                   E_exc=24., E_inh=24., **FIG5, device=device)
+        return RDMWilsonCowanPoints(0.8, w_EE=960., w_EI=v, w_IE=-1200., w_II=-1200.,
+                                    E_exc=24., E_inh=24., **FIG5, device=device)
     scan = stab.scan_cut(build, [840.0, 940.0], device="cpu", n_per_axis=6, t_ms=500.0)
     assert [len(s["m"]) for s in scan] == [1, 1]
     lm = stab.find_bifurcations(scan, build, tol=1.0)

@@ -722,8 +722,10 @@ class RDMNetwork:
 # Model factories
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 #
-# One system takes scalars and builds an unbatched network; the *Batch / *Points factories
-# build a batch. J and every w are in physical units: pass J, never J/dt.
+# One system takes scalars and builds an unbatched network; the *Points factories build a
+# batch, one parameter point per element. For an outer product over some parameters, pass
+# the columns of flatten_param_grid with its grid_shape and axes. J and every w are in
+# physical units: pass J, never J/dt.
 
 @hlp.renamed_kwargs
 def RDMIsingModel(J: float, E: float, beta: float, theta: float, tau_m: float,
@@ -739,39 +741,17 @@ def RDMIsingModel(J: float, E: float, beta: float, theta: float, tau_m: float,
 
 
 @hlp.renamed_kwargs
-def RDMIsingModelBatch(J, E, beta, theta, tau_m, *, u_r=0.0, tau_s=3.0,
-                       dt: float, hazard: str, nu0: float = 1.0,
-                       t_abs: float | torch.Tensor = 1.0,
-                       Q: int | None = None, tol: float = 1e-2,
-                       ic: str = "silent", age_max: float = 25.0,
-                       device: str = 'cpu', dtype: torch.dtype = torch.float64) -> RDMNetwork:
-    """ A batch of single-population (M=1) networks. Each parameter may be a scalar or a 1D
-    tensor, and the batch is the **outer product** of them all, so passing two vectors gives
-    the full 2D sweep with no meshgrid at the call site. Scalars contribute a singleton axis
-    that is dropped again on output; the result always has a batch axis, even if B = 1.
-    t_abs, u_r and tau_s are model parameters like the others and may be swept too. """
-    flat, grid_shape, axes = flatten_param_grid(
-        {"J": J, "E": E, "beta": beta, "theta": theta, "tau_m": tau_m,
-         "u_r": u_r, "tau_s": tau_s, "t_abs": t_abs}, device=device, dtype=dtype)
-    col = lambda k: flat[k].unsqueeze(-1)                         # (B, 1)
-    return RDMNetwork(
-        M=1, w=flat["J"].reshape(-1, 1, 1), N=[1000], E=col("E"), beta=col("beta"),
-        theta=col("theta"), tau_m=col("tau_m"), u_r=col("u_r"), tau_s=col("tau_s"),
-        dt=dt, nu0=nu0, hazard=hazard, t_abs=col("t_abs"), Q=Q, tol=tol,
-        ic=ic, age_max=age_max, grid_shape=grid_shape, grid_axes=axes, device=device, dtype=dtype)
-
-
-@hlp.renamed_kwargs
 def RDMIsingModelPoints(J, E, beta, theta, tau_m, *, u_r=0.0, tau_s=3.0,
                         dt: float, hazard: str, nu0: float = 1.0,
                         t_abs: float | torch.Tensor = 1.0,
                         Q: int | None = None, tol: float = 1e-2,
                         ic: str = "silent", age_max: float = 25.0,
+                        grid_shape=None, grid_axes=None,
                         device: str = 'cpu', dtype: torch.dtype = torch.float64) -> RDMNetwork:
-    """ One parameter point per batch element -- the **elementwise** counterpart of
-    RDMIsingModelBatch, as RDMWilsonCowanPoints is of RDMWilsonCowanBatch: B is the length of
-    the longest parameter, the rest are scalars or of that length, and outputs keep the flat
-    (B,) batch axis. For a map whose cells are tiled or reordered by the caller. """
+    """ A batch of single-population (M=1) networks, one parameter point per batch element:
+    B is the length of the longest parameter, the rest are scalars or of that length. Outputs
+    keep the flat (B,) batch axis unless grid_shape/grid_axes are given, which are passed
+    straight through (see flatten_param_grid). t_abs, u_r and tau_s may vary like the rest. """
     flat = _point_columns("RDMIsingModelPoints",
                           {"J": J, "E": E, "beta": beta, "theta": theta, "tau_m": tau_m,
                            "u_r": u_r, "tau_s": tau_s, "t_abs": t_abs}, device, dtype)
@@ -780,7 +760,8 @@ def RDMIsingModelPoints(J, E, beta, theta, tau_m, *, u_r=0.0, tau_s=3.0,
         M=1, w=flat["J"].reshape(-1, 1, 1), N=[1000], E=col("E"), beta=col("beta"),
         theta=col("theta"), tau_m=col("tau_m"), u_r=col("u_r"), tau_s=col("tau_s"),
         dt=dt, nu0=nu0, hazard=hazard, t_abs=col("t_abs"), Q=Q, tol=tol,
-        ic=ic, age_max=age_max, device=device, dtype=dtype)
+        ic=ic, age_max=age_max, grid_shape=grid_shape, grid_axes=grid_axes, device=device,
+        dtype=dtype)
 
 
 @hlp.renamed_kwargs
@@ -807,12 +788,32 @@ def RDMWilsonCowan(E_ratio: float, w_EE: float, w_EI: float, w_IE: float, w_II: 
                       ic=ic, age_max=age_max, device=device, dtype=dtype)
 
 
-def _wilson_cowan_from_flat(flat: dict[str, torch.Tensor], E_ratio: float, dt: float,
-                            nu0, hazard, Q, tol, ic, age_max, grid_shape, grid_axes,
-                            device) -> RDMNetwork:
-    """ Assemble a two-population batch from flat (B,) parameter columns. Shared by the two
-    batched Wilson-Cowan factories, which differ only in how they get to `flat`: outer
-    product in one, elementwise in the other. """
+_WC_NAMES = ["w_EE", "w_EI", "w_IE", "w_II", "E_exc", "E_inh", "beta_E", "beta_I",
+             "theta_E", "theta_I", "tau_m_E", "tau_m_I"]
+
+
+@hlp.renamed_kwargs
+def RDMWilsonCowanPoints(E_ratio, w_EE, w_EI, w_IE, w_II, E_exc, E_inh, beta_E, beta_I,
+                         theta_E, theta_I, tau_m_E, tau_m_I, *,
+                         u_r_E=0.0, u_r_I=0.0, tau_s_E=3.0, tau_s_I=6.0, dt: float, hazard: str,
+                         nu0: float = 1.0, t_abs: float | torch.Tensor = 1.0,
+                         Q: int | None = None,
+                         tol: float = 1e-2, ic: str = "silent", age_max: float = 25.0,
+                         grid_shape=None, grid_axes=None,
+                         device: str = 'cpu', dtype: torch.dtype = torch.float64) -> RDMNetwork:
+    """ A batch of two-population (M=2, order [E, I]) networks, one parameter point per
+    batch element, so a search axis may drive several parameters at once (a loop gain g with
+    w_EI = g*rho and w_IE = -g/rho): the caller reparametrises and passes the resulting
+    columns. E_ratio is structural (it sets the population sizes) and stays a scalar.
+
+    Every parameter may be a scalar or a 1D tensor; scalars and length-1 tensors broadcast
+    against the longest, and B is that length. Mismatched lengths are an error rather than a
+    broadcast. grid_shape/grid_axes are passed straight through: only the caller knows which
+    search axes the flat batch came from (see flatten_param_grid). """
+    vals = dict(zip(_WC_NAMES, [w_EE, w_EI, w_IE, w_II, E_exc, E_inh, beta_E, beta_I,
+                                theta_E, theta_I, tau_m_E, tau_m_I])) | {
+        "u_r_E": u_r_E, "u_r_I": u_r_I, "tau_s_E": tau_s_E, "tau_s_I": tau_s_I, "t_abs": t_abs}
+    flat = _point_columns("RDMWilsonCowanPoints", vals, device, dtype)
     N_E = int(E_ratio * 1000)
     # transposed as in RDMWilsonCowan: row = target, column = source
     w = torch.stack([
@@ -826,57 +827,8 @@ def _wilson_cowan_from_flat(flat: dict[str, torch.Tensor], E_ratio: float, dt: f
         theta=two("theta_E", "theta_I"), tau_m=two("tau_m_E", "tau_m_I"),
         u_r=two("u_r_E", "u_r_I"), tau_s=two("tau_s_E", "tau_s_I"),
         dt=dt, nu0=nu0, hazard=hazard, t_abs=two("t_abs", "t_abs"), Q=Q, tol=tol,
-        ic=ic, age_max=age_max, grid_shape=grid_shape, grid_axes=grid_axes, device=device, dtype=w.dtype)
-
-
-_WC_NAMES = ["w_EE", "w_EI", "w_IE", "w_II", "E_exc", "E_inh", "beta_E", "beta_I",
-             "theta_E", "theta_I", "tau_m_E", "tau_m_I"]
-
-
-@hlp.renamed_kwargs
-def RDMWilsonCowanBatch(E_ratio, w_EE, w_EI, w_IE, w_II, E_exc, E_inh, beta_E, beta_I,
-                        theta_E, theta_I, tau_m_E, tau_m_I, *,
-                        u_r_E=0.0, u_r_I=0.0, tau_s_E=3.0, tau_s_I=6.0, dt: float, hazard: str,
-                        nu0: float = 1.0, t_abs: float | torch.Tensor = 1.0,
-                        Q: int | None = None, tol: float = 1e-2,
-                        ic: str = "silent", age_max: float = 25.0, device: str = 'cpu',
-                        dtype: torch.dtype = torch.float64) -> RDMNetwork:
-    """ A batch of two-population (M=2, order [E, I]) networks, the batch being the **outer
-    product** of every argument. Scalars contribute a singleton axis that is dropped again on
-    output. E_ratio is structural (it sets the population sizes) and stays a scalar. t_abs,
-    the dead time of both populations, may be swept like the rest, as may u_r_X and tau_s_X. """
-    vals = dict(zip(_WC_NAMES, [w_EE, w_EI, w_IE, w_II, E_exc, E_inh, beta_E, beta_I,
-                                theta_E, theta_I, tau_m_E, tau_m_I])) | {
-        "u_r_E": u_r_E, "u_r_I": u_r_I, "tau_s_E": tau_s_E, "tau_s_I": tau_s_I, "t_abs": t_abs}
-    flat, grid_shape, axes = flatten_param_grid(vals, device=device, dtype=dtype)
-    return _wilson_cowan_from_flat(flat, E_ratio, dt, nu0, hazard, Q, tol, ic, age_max,
-                                   grid_shape, axes, device)
-
-
-@hlp.renamed_kwargs
-def RDMWilsonCowanPoints(E_ratio, w_EE, w_EI, w_IE, w_II, E_exc, E_inh, beta_E, beta_I,
-                         theta_E, theta_I, tau_m_E, tau_m_I, *,
-                         u_r_E=0.0, u_r_I=0.0, tau_s_E=3.0, tau_s_I=6.0, dt: float, hazard: str,
-                         nu0: float = 1.0, t_abs: float | torch.Tensor = 1.0,
-                         Q: int | None = None,
-                         tol: float = 1e-2, ic: str = "silent", age_max: float = 25.0,
-                         grid_shape=None, grid_axes=None,
-                         device: str = 'cpu', dtype: torch.dtype = torch.float64) -> RDMNetwork:
-    """ One parameter point per batch element -- the **elementwise** counterpart of
-    RDMWilsonCowanBatch, for search axes that drive two parameters at once (a loop gain g with
-    w_EI = g*rho and w_IE = -g/rho would come back from the outer product as the n**2 cross
-    product). The caller reparametrises and passes the resulting columns.
-
-    Every parameter may be a scalar or a 1D tensor; scalars and length-1 tensors broadcast
-    against the longest, and B is that length. Mismatched lengths are an error rather than a
-    broadcast. grid_shape/grid_axes are passed straight through: only the caller knows which
-    search axes the flat batch came from. """
-    vals = dict(zip(_WC_NAMES, [w_EE, w_EI, w_IE, w_II, E_exc, E_inh, beta_E, beta_I,
-                                theta_E, theta_I, tau_m_E, tau_m_I])) | {
-        "u_r_E": u_r_E, "u_r_I": u_r_I, "tau_s_E": tau_s_E, "tau_s_I": tau_s_I, "t_abs": t_abs}
-    flat = _point_columns("RDMWilsonCowanPoints", vals, device, dtype)
-    return _wilson_cowan_from_flat(flat, E_ratio, dt, nu0, hazard, Q, tol, ic, age_max,
-                                   grid_shape, grid_axes, device)
+        ic=ic, age_max=age_max, grid_shape=grid_shape, grid_axes=grid_axes, device=device,
+        dtype=w.dtype)
 
 
 def _point_columns(who: str, vals: dict, device, dtype) -> dict[str, torch.Tensor]:

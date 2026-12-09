@@ -5,7 +5,7 @@ accumulators. """
 import torch
 
 from conftest import S1, WC
-from rdme.mean_field import RDMIsingModelBatch, RDMWilsonCowan, RDMWilsonCowanPoints
+from rdme.mean_field import RDMIsingModelPoints, RDMWilsonCowan, RDMWilsonCowanPoints
 from rdme.spin_model import SpinIsingModel
 
 
@@ -16,8 +16,8 @@ def _run(global_dtype):
     out |= {f"wc.{k}": v for k, v in wc.entropy_trajectory(30, pb=False).items()}
     pts = RDMWilsonCowanPoints(**{**WC, "w_EE": [1.5, 2.5]}, dt=0.2, hazard="poisson_cloglog")
     out["points.m"] = pts.trajectory(30)["m"]
-    ising = RDMIsingModelBatch([1.2375, 17.0], 0.0, 6.0, 0.5, 15.0, u_r=-15.0,
-                               dt=0.5, hazard="poisson_cloglog")
+    ising = RDMIsingModelPoints([1.2375, 17.0], 0.0, 6.0, 0.5, 15.0, u_r=-15.0,
+                                dt=0.5, hazard="poisson_cloglog")
     out["ising.sigma"] = ising.entropy_trajectory(30, pb=False)["sigma"]
     out["ising.w"] = ising.w
     return out
@@ -47,16 +47,21 @@ def test_the_spin_model_ignores_the_global_default_dtype():
         assert torch.equal(a[k], b[k]), k
 
 
-def test_ising_points_are_the_batch_elementwise():
-    """ RDMIsingModelPoints over the cells of a 2x2 (J, E) grid runs exactly the systems the
-    outer-product batch does, in flat order, with a (B,) batch axis. """
+def test_ising_points_on_a_flattened_grid_come_back_on_its_axes():
+    """ RDMIsingModelPoints over the columns of flatten_param_grid on a 2x2 (J, E) grid runs
+    the systems the grid's cells name, one at a time on the batch's age grid, and returns them
+    on the (J, E) axes. """
     import torch
-    from rdme.mean_field import RDMIsingModelPoints
+    from rdme.mean_field import RDMIsingModel, flatten_param_grid
     kw = dict(beta=6.0, theta=0.5, tau_m=15.0, u_r=-15.0, dt=0.2,
               hazard="poisson_cloglog")
     J, E = torch.tensor([1.0, 17.0]), torch.tensor([0.0, 0.3])
-    grid = RDMIsingModelBatch(J, E, **kw).trajectory(50, pb=False)["m"]          # (2, 2, T, 1)
-    Jc, Ec = torch.meshgrid(J, E, indexing="ij")
-    pts = RDMIsingModelPoints(Jc.flatten(), Ec.flatten(), **kw).trajectory(50, pb=False)["m"]
-    assert pts.shape == (4, 50, 1)
-    assert torch.equal(pts, grid.reshape(4, 50, 1))
+    flat, shape, axes = flatten_param_grid({"J": J, "E": E})
+    grid = RDMIsingModelPoints(**flat, **kw, grid_shape=shape, grid_axes=axes)
+    m = grid.trajectory(50, pb=False)["m"]
+    assert m.shape == (2, 2, 50, 1)
+    for i in range(2):
+        for j in range(2):
+            one = RDMIsingModel(float(J[i]), float(E[j]), **kw, Q=grid.Q)
+            one = one.trajectory(50, pb=False)["m"]
+            assert torch.allclose(m[i, j], one, rtol=0, atol=1e-12)
