@@ -1,5 +1,6 @@
-""" Mean-field 2-D phase maps of the oscillatory transition, one plane per system: E1 (single
-excitatory population) in (J, E), and E-I in (w(E→I), w(E→E)) through Schwalger 2017 Fig. 5.
+""" Mean-field 2-D phase maps of the oscillatory transition, one plane per system through a point
+of rdme.setups: E1 (single excitatory population) in (E, J), and E-I in (w(E→I), w(E→E))
+through Schwalger 2017 Fig. 5.
 Mean field only, at one dt: exploration, not converged numbers.
 
 Per cell: the aggregate entropy production and rate, averaged over whole cycles of r_E, the
@@ -24,41 +25,19 @@ import rdme.analysis as an
 import rdme.helpers as hlp
 import rdme.plots as rp
 import rdme.stability as stab
-from rdme.mean_field import RDMIsingModelPoints, RDMWilsonCowanPoints
+from rdme.setups import SYSTEMS as SETUPS
 
 # ── Parameters ────────────────────────────────────────────────────────────────
 
-E1_NEURON = dict(beta=0.5, theta=15.0, tau_m=20.0, u_r=0.0, tau_s=1.0)
-EI_NEURON = dict(beta_E=0.4, beta_I=0.4, theta_E=15.0, theta_I=15.0,
-                 tau_m_E=20.0, tau_m_I=20.0, u_r_E=0.0, u_r_I=0.0,
-                 tau_s_E=3.0, tau_s_I=6.0)
-
-# w_XY is X onto Y. Each map: the model, its x and y axes, everything else fixed, the presets
-# to mark (name: (x, y)) and the 1-D cut of sweep.py (a fixed y, over an x range).
-MAPS = {
-    "E1": dict(model=RDMIsingModelPoints, pops=("E",),
-               x=("J", "J (mV ms)", torch.linspace(0.0, 600.0, 41)),
-               y=("E", "E (mV)", torch.linspace(0.0, 40.0, 41)),
-               fixed=E1_NEURON,
-               presets={"E1-15-async": (147.23, 15.0), "E1-15-onset": (350.0, 15.0),
-                        "E1-15-cycle": (400.0, 15.0), "E1-30-async": (97.87, 30.0),
-                        "E1-30-onset": (230.0, 30.0), "E1-30-cycle": (260.0, 30.0)},
-               cut=(15.0, 140.0, 500.0)),
-    "EI": dict(model=RDMWilsonCowanPoints, pops=("E", "I"),
-               x=("w_EI", "w(E→I) (mV ms)", torch.linspace(0.0, 1920.0, 41)),
-               y=("w_EE", "w(E→E) (mV ms)", torch.linspace(0.0, 1920.0, 41)),
-               fixed=dict(E_ratio=0.8,
-                          w_IE=-1200.0,    # I→E
-                          w_II=-1200.0,    # I→I
-                          E_exc=24.0, E_inh=24.0, **EI_NEURON),
-               presets={"EI-cycle": (850.0, 960.0),
-                        "EI-onset": (900.0, 960.0), "EI-fig5": (960.0, 960.0)},
-               cut=(960.0, 700.0, 1100.0)),
-}
+# The systems, their points and their sweeps are rdme.setups. A map moves two parameters
+# (x, y) through a named point, everything else fixed there, over the axes' ranges in
+# rdme.setups; every point in its plane is marked and every sweep lying in it drawn.
+MAPS = {"E1": dict(axes=("E", "J"), at="E1-15-cycle"),
+        "EI": dict(axes=("w_EI", "w_EE"), at="EI-fig5")}
 SYSTEM = "EI"    # "E1" | "EI"
+N_GRID = 41      # cells per axis
 
 hazard  = "poisson_cloglog"
-nu0, t_abs = 0.01, 4.0
 IC      = "silent"
 TOL     = 1e-2              # age-grid truncation
 
@@ -81,46 +60,54 @@ overwrite = False   # the hash covers every parameter, so this is only for a cha
 # ── Paths, dicts & switches ──────────────────────────────────────────────────
 
 ROOT = Path(__file__).parents[1]
-FIG  = Path(__file__).parent / "figures" / Path(__file__).stem / SYSTEM
+SETUP    = SETUPS[SYSTEM]
+AT       = MAPS[SYSTEM]["at"]
+XK, YK   = MAPS[SYSTEM]["axes"]
+XA, YA   = SETUP.axes[XK], SETUP.axes[YK]
+XS, YS   = torch.linspace(XA.lo, XA.hi, N_GRID), torch.linspace(YA.lo, YA.hi, N_GRID)
+FIXED    = {k: v for k, v in SETUP.point(AT).items() if k not in (XK, YK)}
+POPS     = SETUP.pops
+PLANE    = SETUP.on_slice(AT, (XK, YK))
+# the points in the plane and inside the map, name: (x, y); the sweeps lying in it
+PRESETS  = {n: (p[XK], p[YK]) for n, p in PLANE.items()
+            if XA.lo <= p[XK] <= XA.hi and YA.lo <= p[YK] <= YA.hi}
+SWEEPS   = {n: sw for n, sw in SETUP.sweeps.items() if sw.axis in (XK, YK) and sw.at in PLANE}
+NAME     = f"{SYSTEM}-{XK}-{YK}"
+FIG      = Path(__file__).parent / "figures" / Path(__file__).stem / NAME
 
 
-def grid(name: str) -> tuple[torch.Tensor, torch.Tensor]:
+def grid() -> tuple[torch.Tensor, torch.Tensor]:
     """ The flattened (x, y) of every cell, y-major: cell k is (x[k % nx], y[k // nx]). """
-    c = MAPS[name]
-    Y, X = torch.meshgrid(c["y"][2], c["x"][2], indexing="ij")
+    Y, X = torch.meshgrid(YS, XS, indexing="ij")
     return X.flatten(), Y.flatten()
 
 
-def batch(name: str, idx: torch.Tensor, device: str, **kw):
+def batch(idx: torch.Tensor, device: str, **kw):
     """ The map's model at the cells idx (flat indices). """
-    c = MAPS[name]
-    X, Y = grid(name)
+    X, Y = grid()
     i = idx.long().cpu()
-    return c["model"](**c["fixed"], **{c["x"][0]: X[i], c["y"][0]: Y[i]}, dt=dt,
-                      hazard=hazard, nu0=nu0, t_abs=t_abs, device=device, **kw)
+    return SETUP.batch(**FIXED, **{XK: X[i], YK: Y[i]}, dt=dt, hazard=hazard, device=device,
+                       **kw)
 
 
-def cache(name: str, tag: str) -> Path:
-    c = MAPS[name]
-    key = dict(c["fixed"], x=c["x"][0], xs=c["x"][2], y=c["y"][0], ys=c["y"][2], dt=dt,
-               hazard=hazard, nu0=nu0, t_abs=t_abs, tol=TOL)
+def cache(tag: str) -> Path:
+    key = dict(FIXED, x=XK, xs=XS, y=YK, ys=YS, dt=dt, hazard=hazard, tol=TOL)
     if tag == "sim":    # the fixed points do not depend on the run
         key |= dict(ic=IC, t_equi=T_EQUI, t_meas=T_MEAS)
-    return hlp.cache_path(Path(__file__).stem, key, tag=f"{name}-{tag}", root=ROOT / "cache")
+    return hlp.cache_path(Path(__file__).stem, key, tag=f"{NAME}-{tag}", root=ROOT / "cache")
 
 
 # ── Simulation ────────────────────────────────────────────────────────────────
 
 if run_sim:
-    name, c = SYSTEM, MAPS[SYSTEM]
-    M, n = len(c["pops"]), len(c["x"][2]) * len(c["y"][2])
+    M, n = len(POPS), len(XS) * len(YS)
 
-    path = cache(name, "sim")
+    path = cache("sim")
     if overwrite or not path.exists():
-        print(f"{name}: {n} mean fields at dt={dt:g} on {DEVICE}, {TILE} at a time.")
+        print(f"{NAME}: {n} mean fields at dt={dt:g} on {DEVICE}, {TILE} at a time.")
         t0, parts = time.time(), []
         for k in range(0, n, TILE):
-            mf = batch(name, torch.arange(k, min(k + TILE, n)), DEVICE, ic=IC, tol=TOL)
+            mf = batch(torch.arange(k, min(k + TILE, n)), DEVICE, ic=IC, tol=TOL)
             mf.trajectory(T=hlp.n_steps(T_EQUI, dt, name="T_EQUI"), pb=False)
             tr = mf.entropy_trajectory(T=hlp.n_steps(T_MEAS, dt, name="T_MEAS"), pb=False)
             hz = lambda v, v_tot: (torch.cat([v, v_tot[..., None]], -1) if M > 1 else v) / dt * 1e3
@@ -136,13 +123,13 @@ if run_sim:
         hlp.save_atomic(out, path)
         print(f"Saved to {path}.")
 
-    path = cache(name, "fp")
+    path = cache("fp")
     if overwrite or not path.exists():
-        print(f"{name}: fixed points of {n} cells, {FP_TILE} at a time.")
+        print(f"{NAME}: fixed points of {n} cells, {FP_TILE} at a time.")
         t0, scan = time.time(), []
         for k in range(0, n, FP_TILE):
             idx = torch.arange(k, min(k + FP_TILE, n), dtype=torch.float64)
-            scan += stab.scan_cut(lambda v, device: batch(name, v, device), idx.tolist(),
+            scan += stab.scan_cut(lambda v, device: batch(v, device), idx.tolist(),
                                   device=DEVICE)
             print(f"  cells {k}..{int(idx[-1])}: {time.time() - t0:.0f} s")
         n_fp = torch.tensor([len(s["m"]) for s in scan])
@@ -159,10 +146,9 @@ CLASSES = list(stab.ATTRACTORS)
 CLASS_COLORS = {"async": "0.8", "cycle": "#6fbf73", "settling": "#f2c94c"}
 
 if run_plot:
-    name, c = SYSTEM, MAPS[SYSTEM]
-    d = torch.load(cache(name, "sim"), weights_only=False)
-    fp = torch.load(cache(name, "fp"), weights_only=False)
-    xs, ys = c["x"][2].numpy(), c["y"][2].numpy()
+    d = torch.load(cache("sim"), weights_only=False)
+    fp = torch.load(cache("fp"), weights_only=False)
+    xs, ys = XS.numpy(), YS.numpy()
     shape = (len(ys), len(xs))
     img = lambda v: v.reshape(shape).numpy()
     ext = (xs[0] - (xs[1] - xs[0]) / 2, xs[-1] + (xs[1] - xs[0]) / 2,
@@ -180,7 +166,7 @@ if run_plot:
         (img(d["r_mean"][:, P]), "r̄_tot (Hz)",
          LogNorm(vmin=max(1e-2, float(d["r_mean"][:, P].min())),
                  vmax=float(d["r_mean"][:, P].max())), "magma"),
-        (img(d["r_max"][:, 0]), f"peak r_{c['pops'][0]} (Hz)",
+        (img(d["r_max"][:, 0]), f"peak r_{POPS[0]} (Hz)",
          LogNorm(vmin=max(1e-2, float(d["r_max"][:, 0].min())),
                  vmax=float(d["r_max"][:, 0].max())), "magma"),
         (img(torch.tensor([CLASSES.index(a) for a in classes], dtype=torch.float64)),
@@ -188,7 +174,7 @@ if run_plot:
          ListedColormap([CLASS_COLORS[k] for k in CLASSES])),
     ]
     fig, axs = plt.subplots(2, 2, figsize=(12, 10), sharex=True, sharey=True)
-    fig.suptitle(f"{name}: mean field  ·  {hazard}, dt = {dt:g} ms, {IC} start, T_equi "
+    fig.suptitle(f"{SYSTEM}: mean field through {AT}  ·  {hazard}, dt = {dt:g} ms, {IC} start, T_equi "
                  f"{T_EQUI:g} + T_meas {T_MEAS:g} ms, averages over whole cycles of r_E\n"
                  f"white line: a stable fixed point exists on one side and not the other "
                  f"(Hopf);  dashed: the fixed-point count changes (saddle-node);  hatched: "
@@ -209,14 +195,22 @@ if run_plot:
         if n_fp.max() > n_fp.min():
             ax.contour(xs, ys, n_fp, levels=np.arange(n_fp.min(), n_fp.max()) + 0.5,
                        colors="w", linewidths=1.2, linestyles="--")
-        y0, x_lo, x_hi = c["cut"]
-        ax.plot([x_lo, x_hi], [y0, y0], color="c", lw=1, ls=":")
-        for pn, (px, py) in c["presets"].items():
-            ax.plot(px, py, "o", ms=4, mfc="none", mec="c")
+        for sw in SWEEPS.values():
+            p = SETUP.point(sw.at)
+            if sw.axis == XK:
+                ax.plot([sw.lo, sw.hi], [p[YK]] * 2, color="c", lw=1, ls=":")
+            else:
+                ax.plot([p[XK]] * 2, [sw.lo, sw.hi], color="c", lw=1, ls=":")
+        for xy in set(PRESETS.values()):
+            ax.plot(*xy, "o", ms=4, mfc="none", mec="c")
+            if label == "attractor":         # points sharing a place share a label
+                ax.annotate(" = ".join(n for n, v in PRESETS.items() if v == xy), xy,
+                            fontsize=6, color="k", rotation=45, xytext=(3, 3),
+                            textcoords="offset points")
     for ax in axs[1]:
-        ax.set_xlabel(c["x"][1])
+        ax.set_xlabel(XA.label)
     for ax in axs[:, 0]:
-        ax.set_ylabel(c["y"][1])
+        ax.set_ylabel(YA.label)
     fig.tight_layout()
 
     rp.save({"phase_map": fig}, dir=FIG, stamp=False)
