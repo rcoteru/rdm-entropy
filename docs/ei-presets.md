@@ -112,8 +112,8 @@ For calibration, from the E1 reference (delta synapses):
 ## Collapse check (Fig. 5 as published)
 
 With identical neurons and equal weight rows, both populations receive the same input, so the
-mean field must collapse onto one population with J = 960 − 1200 = −240 mV·ms (anchor
-`fig5_collapsed` of `E1` in `rdme.setups`).
+mean field must collapse onto one population with J = 960 − 1200 = −240 mV·ms (E1 with
+β = 0.4 /mV, τ_s = 3 ms, J = −240, E = 24 mV; no longer a named point in `rdme.setups`).
 - **Mean field:** r_E = r_I = 16.913 Hz = the single population. σ is round-off (about
   1e−13), 0 cycles, ISI CV 0.3548.
 - **Spins (delta synapses; to be rerun):** the single population gives 16.913 Hz with
@@ -234,7 +234,6 @@ takes 49 s, against about 2 h with dense spectra.
 | `scripts/standalone.py` | one system (`SYSTEM = "E1"` or `"EI"`) and one preset, mean field against spins: conventions table per population, rate and σ against time, the attractor in (r_E, r_I) with the fixed points, age distributions |
 | `scripts/EI_bifurcations.py` | the bifurcations along w(E→I), via `stability.scan_cut` and `find_bifurcations` |
 | `scripts/sigma_order.py`, `SYSTEM = "EI"` | dt-order of the oscillating presets; tables and phase profiles in `scripts/figures/sigma_order/EI/` |
-| `src/rdme/setups.py`, `E1` | holds `fig5_collapsed` for the collapse check (run it with `scripts/standalone.py`, `SYSTEM = "E1"`) |
 
 ## Open
 

@@ -186,10 +186,6 @@ E1 = System(
         # Schwalger 2017 Fig. 3, uncoupled: 6.6 Hz / CV 0.66 at E = 15 mV, 37 Hz / CV 0.2 at 30
         "E15": dict(J=0.0, E=15.0),
         "E30": dict(J=0.0, E=30.0),
-        # EI fig5 collapsed onto one population: its neuron (Delta_u = 2.5 mV) with
-        # J = w(E→E) + w(I→E) = 960 - 1200, which is what both populations receive there since
-        # the neurons are identical and the rows equal
-        "fig5_collapsed": dict(beta=0.4, tau_s=3.0, J=-240.0, E=24.0),
     },
     axes={"J": Axis("J (mV ms)", 0.0, 600.0),
           "E": Axis("E (mV)", 0.0, 40.0),
@@ -243,7 +239,7 @@ EI = System(
     anchors={
         # Schwalger 2017 Fig. 5 as published. Identical neurons and equal rows: both
         # populations get the same input, so the mean field collapses onto one population
-        # with J = 960 - 1200 = -240 (E1 "fig5_collapsed")
+        # with J = 960 - 1200 = -240: E1 with beta = 0.4, tau_s = 3, J = -240, E = 24
         "fig5": dict(_FIG5),
     },
     axes={"w_EI": Axis("w(E→I) (mV ms)", 0.0, 1920.0),
