@@ -31,10 +31,11 @@ import torch
 from rdme.mean_field import (
     RDMIsingModel,
     RDMIsingModelPoints,
+    RDMNetwork,
     RDMWilsonCowan,
     RDMWilsonCowanPoints,
 )
-from rdme.spin_model import SpinIsingModel, SpinWilsonCowan
+from rdme.spin_model import SpinIsingModel, SpinModel, SpinWilsonCowan
 
 REGIMES = ("async", "onset", "cycle")
 
@@ -88,21 +89,20 @@ class Map:
 
 @dataclass(frozen=True)
 class System:
-    mf: type                  # mean-field model
-    sm: type                  # spin network model
-    batch: type               # mean-field model, one parameter point per batch element
+    mf: Callable[..., RDMNetwork]     # mean-field model
+    sm: Callable[..., SpinModel]      # spin network model
+    batch: Callable[..., RDMNetwork]  # mean-field model, one parameter point per batch element
     pops: tuple[str, ...]
     base: dict                # parameters every point starts from
     anchors: dict[str, dict]  # name: overrides of base
     axes: dict[str, Axis]     # coordinates a sweep or a map may move
-    sweeps: dict[str, Sweep]  # given as a sequence; keyed by name here
-    maps: dict[str, Map]      # likewise
+    sweeps: dict[str, Sweep]  # keyed by their own names: build with by_name
+    maps: dict[str, Map]
 
     def __post_init__(self):
-        for kind in ("sweeps", "maps"):
-            cuts = getattr(self, kind)
-            cuts = cuts.values() if isinstance(cuts, dict) else cuts
-            object.__setattr__(self, kind, {c.name: c for c in cuts})
+        for c in [*self.sweeps.values(), *self.maps.values()]:
+            assert self.sweeps.get(c.name) is c or self.maps.get(c.name) is c, \
+                f"{c.name}: keyed under another name"
         for a in self.anchors:
             assert "." not in a, f"anchor {a!r}: no dot inside a name"
         for c in [*self.sweeps.values(), *self.maps.values()]:
@@ -134,7 +134,10 @@ class System:
 
     def coords(self, name: str, chart: Chart | None = None) -> dict:
         """ Point `name` in the coordinates of `chart`; a ValueError if it is not in it. """
-        c = self._in_chart(self.point(name), chart)
+        p = self.point(name)
+        if chart is None:
+            return p
+        c = self._in_chart(p, chart)
         if c is None:
             raise ValueError(f"{name} is not in the chart {chart.coords}")
         return c
@@ -157,6 +160,11 @@ class System:
             return p
         c = chart.from_params(p)
         return c if _same(chart.to_params(c), p) else None
+
+
+def by_name[C: (Sweep, Map)](*cuts: C) -> dict[str, C]:
+    """ Sweeps or maps keyed by their names. """
+    return {c.name: c for c in cuts}
 
 
 def _same(a: dict, b: dict, skip: Sequence[str] = ()) -> bool:
@@ -188,7 +196,7 @@ E1 = System(
           "beta": Axis("β (1/mV)", 0.2, 1.0),
           "tau_s": Axis("τ_s (ms)", 0.5, 6.0),
           "tau_m": Axis("τ_m (ms)", 5.0, 40.0)},
-    sweeps=(
+    sweeps=by_name(
         # J through the uncoupled anchors. Hopf at J_H, unstable above; a single fixed point,
         # no fold (leading_growth bisection, poisson_cloglog, dt = 0.1, 2026-12-02). The cycle
         # marks pass the dt rule of sigma_order.py at dt 0.2/0.1/0.05 (period order in
@@ -208,7 +216,7 @@ E1 = System(
                      "onset": 230.0,     # 1.18 J_H: cycle, r max ~110 Hz
                      "cycle": 260.0}),   # 1.33 J_H: cycle, r max ~161 Hz
     ),
-    maps=(
+    maps=by_name(
         Map("E15", ("E", "J")),
     ),
 )
@@ -240,7 +248,7 @@ EI = System(
     },
     axes={"w_EI": Axis("w(E→I) (mV ms)", 0.0, 1920.0),
           "w_EE": Axis("w(E→E) (mV ms)", 0.0, 1920.0)},
-    sweeps=(
+    sweeps=by_name(
         # w(E→I) through Fig. 5. With the 3/6 ms synapses the mean field has two Hopfs on this
         # cut (EI_bifurcations.py, 2026-12-02): J_H = 913.69 (19.25 Hz; r_E 19.78 / r_I
         # 18.00 Hz; 913.72/913.69/913.67 at dt 0.2/0.1/0.05), unstable BELOW, and a second
@@ -254,7 +262,7 @@ EI = System(
                      "onset": 900.0,     # 0.985 J_H: small cycle, r_E max ~56 Hz
                      "cycle": 850.0}),   # 0.930 J_H: cycle, r_E max ~123 Hz
     ),
-    maps=(
+    maps=by_name(
         Map("fig5", ("w_EI", "w_EE")),
     ),
 )
