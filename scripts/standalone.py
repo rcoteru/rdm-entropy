@@ -30,12 +30,12 @@ SYSTEMS = {
 }
 
 SYSTEM = "E1"           # "E1" | "EI"
-NAME   = "f3fast"          # one of that system's points in rdme.setups
+NAME   = "f3det"        # one of that system's points in rdme.setups
 
-N       = 20000     # spins in the network model
-hazard  = "poisson_cloglog"   # "poisson_cloglog" | "poisson_logit" | "bernoulli"
-IC      = "silent"          # "silent" | "random", the same start for both models
-AGE_MAX = 25.0              # ms, age window of the "random" start
+N       = 20000                 # spins in the network model
+hazard  = "poisson_cloglog"     # "poisson_cloglog" | "poisson_logit" | "bernoulli"
+IC      = "silent"              # "silent" | "random", the same start for both models
+AGE_MAX = 25.0                  # ms, age window of the "random" start
 
 # numerical parameters
 dt     = 0.1       # ms, solver step; must divide t_abs

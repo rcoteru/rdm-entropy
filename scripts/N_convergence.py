@@ -2,7 +2,12 @@
 spread of r, the period and sigma of the spin model at N = 1e3 ... 1e5 (two seeds each),
 against the mean field at the same hazard and dt, so the discretization error is common and
 cancels. The mean field is the N -> infinity limit: the excess variance should fall as 1/N, and
-r_mean, the period and sigma should reach the mean field's values. """
+r_mean, the period and sigma should reach the mean field's values. 
+
+    uv run scripts/N_convergence.py run
+    uv run scripts/N_convergence.py plot
+
+(rdme.cli: `list` for the names, `-h` per subcommand for the options.) """
 
 import math
 from pathlib import Path
@@ -12,86 +17,70 @@ import torch
 
 import rdme.analysis as an
 import rdme.helpers as hlp
-from rdme.mean_field import RDMIsingModel
-from rdme.setups import E1
-from rdme.spin_model import SpinIsingModel
+from rdme import cli
+from rdme.setups import SYSTEMS as SETUPS
 
-# ── Parameters ────────────────────────────────────────────────────────────────
+# ── Defaults ──────────────────────────────────────────────────────────────────
 
-# two of the E1 points of rdme.setups, a fixed point and a cycle
-POINTS = {n: E1.point(n) for n in ("f3det.J.async", "f3det.J.cycle")}
-
-hazard  = "poisson_cloglog"
-IC      = "silent"          # the same start for both models
-AGE_MAX = 25.0              # ms, only read by the "random" start
-
-NS    = (1000, 3162, 10000, 31623, 100000)
-SEEDS = (0, 1)
-
-# numerical parameters
-dt     = 0.1       # ms, shared by both models
-TOL    = 1e-2      # sets the mean field's Q and the spin EPR's lookahead
-T_EQUI, T_MEAS = 2000.0, 5000.0   # ms; T_MEAS long because the spin sigma is a plain average
-                                  # with a partial-period phase error (~5 % at 2500 ms)
+DEFAULTS = dict(
+    system="E1",
+    preset=["f3det.J.async", "f3det.J.cycle"],   # a fixed point and a cycle
+    hazard="poisson_cloglog",
+    ic="silent",                # the same start for both models
+    age_max=25.0,               # ms, only read by the "random" start
+    N=[1000, 3162, 10000, 31623, 100000],
+    seeds=[0, 1],
+    dt=0.1,                     # ms, shared by both models
+    tol=1e-2,                   # sets the mean field's Q and the spin EPR's lookahead
+    t_equi=2000.0,              # ms; t_meas long because the spin sigma is a plain average
+    t_meas=5000.0,              # with a partial-period phase error (~5 % at 2500 ms)
+    device=None,                # both models; None: the mean field on the CPU, the spins on
+                                # the GPU if there is one
+)
 N_BLOCKS  = 50     # blocks of T_MEAS for the error bar of the spin sigma and r_mean; on a
                    # cycle at most this many, each a whole number of mean-field periods
-MF_DEVICE = 'cpu'
-SM_DEVICE = 'cuda' if torch.cuda.is_available() else 'cpu'
-
-run_sim  = True
-run_plot = True
 
 
-# ── Paths, dicts & switches ──────────────────────────────────────────────────
-
-ROOT = Path(__file__).parents[1]
-FIG  = Path(__file__).parent / "figures" / Path(__file__).stem / "E1"
-STEPS = (hlp.n_steps(T_EQUI, dt, name="T_EQUI"), hlp.n_steps(T_MEAS, dt, name="T_MEAS"))
-
-
-def params(name: str) -> dict:
-    return dict(POINTS[name], dt=dt, hazard=hazard)
+def options(p):
+    p.add_argument("--N", type=int, nargs="+", default=DEFAULTS["N"], help="spins")
+    p.add_argument("--seeds", type=int, nargs="+", default=DEFAULTS["seeds"])
+    p.add_argument("--t-equi", type=float, default=DEFAULTS["t_equi"], help="ms")
+    p.add_argument("--t-meas", type=float, default=DEFAULTS["t_meas"], help="ms")
 
 
-def cache(name: str, N: int | None = None, seed: int | None = None) -> Path:
-    """ The mean field's file with N = None, a spin run's otherwise. """
-    key = dict(params(name), t_equi=T_EQUI, t_meas=T_MEAS, tol=TOL, ic=IC, age_max=AGE_MAX)
-    tag = f"{name}-mf" if N is None else f"{name}-N{N}-s{seed}"
-    if N is not None:
-        key |= dict(N=N, seed=seed)
-    return hlp.cache_path(Path(__file__).stem, key, tag=tag, root=ROOT / "cache")
+def units(s) -> list[tuple]:
+    """ Per point the mean field, then every N and seed. """
+    return [u for name in s.preset
+            for u in [(name, "mf")] + [(name, N, seed) for N in s.N for seed in s.seeds]]
 
 
 # ── Simulation ────────────────────────────────────────────────────────────────
 
-def record(model, path: Path, **extra) -> None:
-    model.trajectory(T=STEPS[0], pb=False)
-    tr = model.entropy_trajectory(T=STEPS[1], pb=False)
-    hlp.save_atomic(extra | {"m_tot": tr["m_tot"].float(), "sigma_tot": tr["sigma_tot"].float()},
-                    path)
+def record(s, model, **extra) -> dict:
+    model.trajectory(T=hlp.n_steps(s.t_equi, s.dt, name="t_equi"), pb=False)
+    tr = model.entropy_trajectory(T=hlp.n_steps(s.t_meas, s.dt, name="t_meas"), pb=False)
+    return extra | {"m_tot": tr["m_tot"].float(), "sigma_tot": tr["sigma_tot"].float()}
 
 
-if run_sim:
-    for name in POINTS:
-        path = cache(name)
-        if not path.exists():
-            print(f"Running {name}, mean field.")
-            mf = RDMIsingModel(**params(name), ic=IC, age_max=AGE_MAX, tol=TOL,
-                               device=MF_DEVICE)
-            record(mf, path, Q=mf.Q)
-        for N in NS:
-            for seed in SEEDS:
-                path = cache(name, N, seed)
-                if path.exists():
-                    continue
-                print(f"Running {name}, N={N}, seed {seed}.")
-                torch.manual_seed(seed)
-                sm = SpinIsingModel(N, **params(name), ic=IC, age_max=AGE_MAX, tol=TOL,
-                                    device=SM_DEVICE)
-                record(sm, path, N=N, seed=seed)
-                del sm
-                if SM_DEVICE == 'cuda':
-                    torch.cuda.empty_cache()
+def compute(s, u: tuple) -> dict:
+    setup = SETUPS[s.system]
+    name = u[0]
+    params = dict(setup.point(name), dt=s.dt, hazard=s.hazard)
+    if u[1] == "mf":
+        print(f"Running {name}, mean field.", flush=True)
+        mf = setup.mf(**params, ic=s.ic, age_max=s.age_max, tol=s.tol,
+                      device=s.device or "cpu")
+        return {"run": [record(s, mf, Q=mf.Q)]}
+    _, N, seed = u
+    device = s.device or ("cuda" if torch.cuda.is_available() else "cpu")
+    print(f"Running {name}, N={N}, seed {seed}.", flush=True)
+    torch.manual_seed(seed)
+    sm = setup.sm(N, **params, ic=s.ic, age_max=s.age_max, tol=s.tol, device=device)
+    out = record(s, sm, N=N, seed=seed)
+    del sm
+    if device == "cuda":
+        torch.cuda.empty_cache()
+    return {"run": [out]}
 
 
 # ── Analysis & Plot ───────────────────────────────────────────────────────────
@@ -107,7 +96,7 @@ def power_fit(x: list[float], y: torch.Tensor) -> tuple[float, float]:
     return float(sol[0]), float(sol[1].exp())
 
 
-def spin_row(d: dict, period_mf: float) -> dict:
+def spin_row(d: dict, period_mf: float, dt: float) -> dict:
     """ Plain averages over the whole recording (a noisy trace has no cycles to align to), with
     block errors; the period from the smoothed rate's crossings, hinted by the mean field's.
 
@@ -127,7 +116,12 @@ def spin_row(d: dict, period_mf: float) -> dict:
                 sigma=float(s.mean()), sigma_se=blk(s))
 
 
-if run_plot:
+def plot(cfg, data: dict) -> None:
+    POINTS = {n: SETUPS[cfg.system].point(n) for n in cfg.preset}
+    NS, SEEDS, dt = tuple(cfg.N), tuple(cfg.seeds), cfg.dt
+    hazard, IC, T_EQUI, T_MEAS = cfg.hazard, cfg.ic, cfg.t_equi, cfg.t_meas
+    FIG = Path(__file__).parent / "figures" / Path(__file__).stem / cfg.system
+    runs = dict(zip(units(cfg), data["run"]))
 
     FIG.mkdir(parents=True, exist_ok=True)
     lines = []
@@ -143,14 +137,14 @@ if run_plot:
                             figsize=(3.8 * (len(COLS) + 1), 2.6 * len(POINTS)), squeeze=False)
 
     for i, name in enumerate(POINTS):
-        d = torch.load(cache(name), weights_only=False)
+        d = runs[(name, "mf")]
         res = an.rate_and_epr({"m_tot": d["m_tot"].double(),
                                "sigma_tot": d["sigma_tot"].double()}, dt, POINTS[name]["t_abs"], cycles=True)
         a, b, n = an.cycle_window(res["r"])
         MF = dict(r=res["r_mean"], var=float(res["r"][a:b].var()),
                   period=(b - a) * dt / n if n else float("nan"), sigma=res["sigma_mean"])
 
-        S = {N: [spin_row(torch.load(cache(name, N, s), weights_only=False), MF["period"])
+        S = {N: [spin_row(runs[(name, N, s)], MF["period"], dt)
                  for s in SEEDS] for N in NS}
         mean = lambda N, k: sum(x[k] for x in S[N]) / len(SEEDS)
         # error of a seed-averaged value: the block errors combined, or the seed spread for
@@ -203,7 +197,7 @@ if run_plot:
     for ax in axs[-1]:
         ax.set_xlabel("N")
     axs[0, 0].legend(fontsize=8)
-    fig.suptitle(f"E1: spin network vs mean field in N  ·  {hazard}, dt = {dt:g} ms, {IC} "
+    fig.suptitle(f"{cfg.system}: spin network vs mean field in N  ·  {hazard}, dt = {dt:g} ms, {IC} "
                  f"start, T_equi {T_EQUI:g} ms, T_meas {T_MEAS:g} ms, seeds {SEEDS}",
                  fontsize=10)
     fig.tight_layout()
@@ -216,3 +210,7 @@ if run_plot:
         f"(analysis.cycle_window), spins plain averages with block errors (whole mean-field periods on a cycle), spin "
         f"period from analysis.noisy_cycles; z = (sigma - sigma_MF) / se\n\n"
         + "\n".join(lines) + "\n")
+
+
+if __name__ == "__main__":
+    cli.main(__file__, DEFAULTS, units=units, compute=compute, plot=plot, options=options)

@@ -10,10 +10,15 @@ count changes instead). The 1-D cuts of sweep.py are drawn on the maps.
 
 Cells next to the Hopf line relax too slowly to reach their attractor within the run (their
 growth rate goes to zero there): they are classed by stability.resolve_settling, and hatched on
-the sigma and rate panels, whose numbers there are averages over a transient. """
+the sigma and rate panels, whose numbers there are averages over a transient.
 
-import time
+    uv run scripts/phase_map.py run --map f3det.E.J --n-grid 41
+    uv run scripts/phase_map.py plot --map f3det.E.J --n-grid 41
+
+(rdme.cli: `list` for the names, `-h` per subcommand for the options.) """
+
 from pathlib import Path
+from types import SimpleNamespace
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -25,119 +30,99 @@ import rdme.analysis as an
 import rdme.helpers as hlp
 import rdme.plots as rp
 import rdme.stability as stab
+from rdme import chunks, cli
 from rdme.setups import SYSTEMS as SETUPS
 
-# ── Parameters ────────────────────────────────────────────────────────────────
+# ── Defaults ──────────────────────────────────────────────────────────────────
 
 # The systems, their points, sweeps and maps are rdme.setups. A map moves two coordinates
 # (x, y) through an anchor, everything else fixed there, over the axes' ranges in
 # rdme.setups; every point in its plane is marked and every sweep lying in it drawn.
-SYSTEM, MAP = "E1", "f3det.E.J"  # "E1", "f3det.E.J" | "E1", "f3.beta.J" | "EI", "f5.w_EI.w_EE"
-N_GRID = 41      # cells per axis
-
-hazard  = "poisson_cloglog"
-IC      = "silent"
-TOL     = 1e-2              # age-grid truncation
-
-# numerical parameters
-dt      = 0.1               # ms
-T_EQUI, T_MEAS = 5000.0, 2000.0   # ms; a long equilibration, since next to the Hopf line
-                                  # cells relax over seconds (stability.resolve_settling)
-TILE    = 512               # cells per batch: bounds the host memory of the traces
-FP_TILE = 256               # cells per scan_cut: bounds the GPU memory of the power iteration
-SIG_CAP = 1e5               # nats / s, top of the sigma colour scale; the largest cells reach
-                            # 64 (E1 f3det.E.J), 5.4e4 (E1 f3.beta.J), 1.5e3 (EI) at dt = 0.1
-DEVICE  = "cuda" if torch.cuda.is_available() else "cpu"
-
-run_sim   = True
-run_plot  = True
-show      = False   # open the figures at the end; they are saved either way
-overwrite = False   # the hash covers every parameter, so this is only for a change to the CODE
+DEFAULTS = dict(
+    system="E1", map="f3det.E.J",  # "E1", "f3det.E.J" | "E1", "f3.beta.J" | "EI", "f5.w_EI.w_EE"
+    n_grid=41,                  # cells per axis
+    hazard="poisson_cloglog",
+    ic="silent",
+    tol=1e-2,                   # age-grid truncation
+    dt=0.1,                     # ms
+    t_equi=5000.0,              # ms; a long equilibration, since next to the Hopf line cells
+    t_meas=2000.0,              # relax over seconds (stability.resolve_settling)
+    tile=512,                   # cells per unit: bounds the host memory of the traces
+    fp_tile=256,                # cells per scan_cut: bounds the GPU memory of the power iteration
+    device="cuda" if torch.cuda.is_available() else "cpu",
+)
+SIG_CAP = 1e5       # nats / s, top of the sigma colour scale; the largest cells reach
+                    # 64 (E1 f3det.E.J), 5.4e4 (E1 f3.beta.J), 1.5e3 (EI) at dt = 0.1
+show    = False     # open the figures at the end; they are saved either way
 
 
-# ── Paths, dicts & switches ──────────────────────────────────────────────────
-
-ROOT = Path(__file__).parents[1]
-SETUP    = SETUPS[SYSTEM]
-MP       = SETUP.maps[MAP]
-AT       = MP.at
-XK, YK   = MP.axes
-XA, YA   = SETUP.axes[XK], SETUP.axes[YK]
-XS, YS   = torch.linspace(XA.lo, XA.hi, N_GRID), torch.linspace(YA.lo, YA.hi, N_GRID)
-FIXED    = {k: v for k, v in SETUP.coords(AT, MP.chart).items() if k not in (XK, YK)}
-POPS     = SETUP.pops
-PLANE    = SETUP.on_slice(AT, (XK, YK), MP.chart)
-# the points in the plane and inside the map, name: (x, y); the sweeps lying in it
-PRESETS  = {n: (c[XK], c[YK]) for n, c in PLANE.items()
-            if XA.lo <= c[XK] <= XA.hi and YA.lo <= c[YK] <= YA.hi}
-SWEEPS   = {n: sw for n, sw in SETUP.sweeps.items()
-            if sw.chart is MP.chart and sw.axis in (XK, YK) and sw.at in PLANE}
-NAME     = f"{SYSTEM}-{MAP}"
-FIG      = Path(__file__).parent / "figures" / Path(__file__).stem / NAME
+def options(p):
+    p.add_argument("--n-grid", type=int, default=DEFAULTS["n_grid"], help="cells per axis")
+    p.add_argument("--t-equi", type=float, default=DEFAULTS["t_equi"], help="ms")
+    p.add_argument("--t-meas", type=float, default=DEFAULTS["t_meas"], help="ms")
 
 
-def grid() -> tuple[torch.Tensor, torch.Tensor]:
-    """ The flattened (x, y) of every cell, y-major: cell k is (x[k % nx], y[k // nx]). """
-    Y, X = torch.meshgrid(YS, XS, indexing="ij")
-    return X.flatten(), Y.flatten()
+# ── The map ───────────────────────────────────────────────────────────────────
+
+def plane(s) -> SimpleNamespace:
+    """ The map's geometry: its axes, the fixed coordinates, and the points and sweeps in it. """
+    setup = SETUPS[s.system]
+    mp = setup.maps[s.map]
+    xk, yk = mp.axes
+    xa, ya = setup.axes[xk], setup.axes[yk]
+    on = setup.on_slice(mp.at, (xk, yk), mp.chart)
+    return SimpleNamespace(
+        setup=setup, mp=mp, xk=xk, yk=yk, xa=xa, ya=ya,
+        xs=torch.linspace(xa.lo, xa.hi, s.n_grid), ys=torch.linspace(ya.lo, ya.hi, s.n_grid),
+        fixed={k: v for k, v in setup.coords(mp.at, mp.chart).items() if k not in (xk, yk)},
+        plane=on,
+        # the points in the plane and inside the map, name: (x, y); the sweeps lying in it
+        presets={n: (c[xk], c[yk]) for n, c in on.items()
+                 if xa.lo <= c[xk] <= xa.hi and ya.lo <= c[yk] <= ya.hi},
+        sweeps={n: sw for n, sw in setup.sweeps.items()
+                if sw.chart is mp.chart and sw.axis in (xk, yk) and sw.at in on})
 
 
-def batch(idx: torch.Tensor, device: str, **kw):
-    """ The map's model at the cells idx (flat indices). """
-    X, Y = grid()
+def batch(s, g, idx: torch.Tensor, device: str, **kw):
+    """ The map's model at the cells idx (flat indices, y-major: cell k is (x[k % nx],
+    y[k // nx])). """
+    Y, X = torch.meshgrid(g.ys, g.xs, indexing="ij")
     i = idx.long().cpu()
-    return SETUP.batch(**SETUP.params(dict(FIXED, **{XK: X[i], YK: Y[i]}), MP.chart), dt=dt,
-                       hazard=hazard, device=device, **kw)
+    return g.setup.batch(**g.setup.params(dict(g.fixed, **{g.xk: X.flatten()[i],
+                                                           g.yk: Y.flatten()[i]}), g.mp.chart),
+                         dt=s.dt, hazard=s.hazard, device=device, **kw)
 
 
-def cache(tag: str) -> Path:
-    key = dict(FIXED, x=XK, xs=XS, y=YK, ys=YS, dt=dt, hazard=hazard, tol=TOL)
-    if tag == "sim":    # the fixed points do not depend on the run
-        key |= dict(ic=IC, t_equi=T_EQUI, t_meas=T_MEAS)
-    return hlp.cache_path(Path(__file__).stem, key, tag=f"{NAME}-{tag}", root=ROOT / "cache")
+def units(s) -> list[range]:
+    return chunks.tiles(s.n_grid ** 2, s.tile)
 
 
 # ── Simulation ────────────────────────────────────────────────────────────────
 
-if run_sim:
-    M, n = len(POPS), len(XS) * len(YS)
+def compute(s, cells: range) -> dict:
+    """ One tile: the run of each cell, and its fixed points (fp_tile at a time). """
+    g = plane(s)
+    M = len(g.setup.pops)
+    mf = batch(s, g, torch.arange(cells.start, cells.stop), s.device, ic=s.ic, tol=s.tol)
+    mf.trajectory(T=hlp.n_steps(s.t_equi, s.dt, name="t_equi"), pb=False)
+    tr = mf.entropy_trajectory(T=hlp.n_steps(s.t_meas, s.dt, name="t_meas"), pb=False)
+    hz = lambda v, v_tot: (torch.cat([v, v_tot[..., None]], -1) if M > 1 else v) / s.dt * 1e3
+    r, sg = hz(tr["m"], tr["m_tot"]), hz(tr["sigma"], tr["sigma_tot"])
+    out = an.cycle_summary(r, sg, s.dt)
+    out["attractor"] = stab.classify_attractor(r[..., :M])
+    print(f"  cells {cells.start}..{cells.stop - 1}: Q = {mf.Q}", flush=True)
+    del tr, r, sg
 
-    path = cache("sim")
-    if overwrite or not path.exists():
-        print(f"{NAME}: {n} mean fields at dt={dt:g} on {DEVICE}, {TILE} at a time.")
-        t0, parts = time.time(), []
-        for k in range(0, n, TILE):
-            mf = batch(torch.arange(k, min(k + TILE, n)), DEVICE, ic=IC, tol=TOL)
-            mf.trajectory(T=hlp.n_steps(T_EQUI, dt, name="T_EQUI"), pb=False)
-            tr = mf.entropy_trajectory(T=hlp.n_steps(T_MEAS, dt, name="T_MEAS"), pb=False)
-            hz = lambda v, v_tot: (torch.cat([v, v_tot[..., None]], -1) if M > 1 else v) / dt * 1e3
-            r, s = hz(tr["m"], tr["m_tot"]), hz(tr["sigma"], tr["sigma_tot"])
-            part = an.cycle_summary(r, s, dt)
-            part["attractor"] = stab.classify_attractor(r[..., :M])
-            parts.append(part)
-            del tr, r, s
-            print(f"  cells {k}..{min(k + TILE, n) - 1}: Q = {mf.Q}, "
-                  f"{time.time() - t0:.0f} s")
-        out = {k: (torch.cat([p[k] for p in parts]) if torch.is_tensor(parts[0][k])
-                   else sum((p[k] for p in parts), [])) for k in parts[0]}
-        hlp.save_atomic(out, path)
-        print(f"Saved to {path}.")
-
-    path = cache("fp")
-    if overwrite or not path.exists():
-        print(f"{NAME}: fixed points of {n} cells, {FP_TILE} at a time.")
-        t0, scan = time.time(), []
-        for k in range(0, n, FP_TILE):
-            idx = torch.arange(k, min(k + FP_TILE, n), dtype=torch.float64)
-            scan += stab.scan_cut(lambda v, device: batch(v, device), idx.tolist(),
-                                  device=DEVICE)
-            print(f"  cells {k}..{int(idx[-1])}: {time.time() - t0:.0f} s")
-        n_fp = torch.tensor([len(s["m"]) for s in scan])
-        stable = torch.tensor([bool((s["mu"] < 0).any()) for s in scan])
-        hlp.save_atomic({"n_fp": n_fp, "stable": stable,
-                         "mu_max": torch.tensor([float(s["mu"].max()) if len(s["mu"])
-                                                 else float("nan") for s in scan])}, path)
-        print(f"Saved to {path}.")
+    scan = []
+    for sub in chunks.tiles(len(cells), s.fp_tile):
+        idx = torch.arange(cells.start + sub.start, cells.start + sub.stop, dtype=torch.float64)
+        scan += stab.scan_cut(lambda v, device: batch(s, g, v, device), idx.tolist(),
+                              device=s.device)
+    out["n_fp"] = torch.tensor([len(x["m"]) for x in scan])
+    out["stable"] = torch.tensor([bool((x["mu"] < 0).any()) for x in scan])
+    out["mu_max"] = torch.tensor([float(x["mu"].max()) if len(x["mu"]) else float("nan")
+                                  for x in scan])
+    return out
 
 
 # ── Analysis & Plot ───────────────────────────────────────────────────────────
@@ -145,16 +130,17 @@ if run_sim:
 CLASSES = list(stab.ATTRACTORS)
 CLASS_COLORS = {"async": "0.8", "cycle": "#6fbf73", "settling": "#f2c94c"}
 
-if run_plot:
-    d = torch.load(cache("sim"), weights_only=False)
-    fp = torch.load(cache("fp"), weights_only=False)
-    xs, ys = XS.numpy(), YS.numpy()
+
+def plot(s, d: dict) -> None:
+    g = plane(s)
+    XK, YK, PLANE, PRESETS, POPS = g.xk, g.yk, g.plane, g.presets, g.setup.pops
+    xs, ys = g.xs.numpy(), g.ys.numpy()
     shape = (len(ys), len(xs))
     img = lambda v: v.reshape(shape).numpy()
     ext = (xs[0] - (xs[1] - xs[0]) / 2, xs[-1] + (xs[1] - xs[0]) / 2,
            ys[0] - (ys[1] - ys[0]) / 2, ys[-1] + (ys[1] - ys[0]) / 2)
-    stable, n_fp = img(fp["stable"].double()), img(fp["n_fp"].double())
-    classes = stab.resolve_settling(d["attractor"], fp["stable"], d["amp_ratio"])
+    stable, n_fp = img(d["stable"].double()), img(d["n_fp"].double())
+    classes = stab.resolve_settling(d["attractor"], d["stable"], d["amp_ratio"])
     dx, dy = xs[1] - xs[0], ys[1] - ys[0]
     transient = [(xs[k % len(xs)], ys[k // len(xs)])
                  for k, a in enumerate(d["attractor"]) if a == "settling"]
@@ -174,8 +160,9 @@ if run_plot:
          ListedColormap([CLASS_COLORS[k] for k in CLASSES])),
     ]
     fig, axs = plt.subplots(2, 2, figsize=(12, 10), sharex=True, sharey=True)
-    fig.suptitle(f"{SYSTEM}: mean field through {AT}  ·  {hazard}, dt = {dt:g} ms, {IC} start, T_equi "
-                 f"{T_EQUI:g} + T_meas {T_MEAS:g} ms, averages over whole cycles of r_E\n"
+    fig.suptitle(f"{s.system}: mean field through {g.mp.at}  ·  {s.hazard}, dt = {s.dt:g} ms, "
+                 f"{s.ic} start, T_equi {s.t_equi:g} + T_meas {s.t_meas:g} ms, averages over "
+                 f"whole cycles of r_E\n"
                  f"white line: a stable fixed point exists on one side and not the other "
                  f"(Hopf);  dashed: the fixed-point count changes (saddle-node);  hatched: "
                  f"still in its transient at the end of the run, classed from the fixed points",
@@ -195,7 +182,7 @@ if run_plot:
         if n_fp.max() > n_fp.min():
             ax.contour(xs, ys, n_fp, levels=np.arange(n_fp.min(), n_fp.max()) + 0.5,
                        colors="w", linewidths=1.2, linestyles="--")
-        for sw in SWEEPS.values():
+        for sw in g.sweeps.values():
             p = PLANE[sw.at]
             if sw.axis == XK:
                 ax.plot([sw.lo, sw.hi], [p[YK]] * 2, color="c", lw=1, ls=":")
@@ -208,11 +195,17 @@ if run_plot:
                             fontsize=6, color="k", rotation=45, xytext=(3, 3),
                             textcoords="offset points")
     for ax in axs[1]:
-        ax.set_xlabel(XA.label)
+        ax.set_xlabel(g.xa.label)
     for ax in axs[:, 0]:
-        ax.set_ylabel(YA.label)
+        ax.set_ylabel(g.ya.label)
     fig.tight_layout()
 
-    rp.save({"phase_map": fig}, dir=FIG, stamp=False)
+    rp.save({"phase_map": fig},
+            dir=Path(__file__).parent / "figures" / Path(__file__).stem / f"{s.system}-{s.map}",
+            stamp=False)
     if show:
         plt.show()
+
+
+if __name__ == "__main__":
+    cli.main(__file__, DEFAULTS, units=units, compute=compute, plot=plot, options=options)

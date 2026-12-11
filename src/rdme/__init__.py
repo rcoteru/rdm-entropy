@@ -78,3 +78,11 @@ reverse terms H and H_rev each diverge as rate*ln(1/dt) against a counting measu
 reported RELATIVE TO THE POISSON REFERENCE, which is finite as dt -> 0 and is the model's own
 reference measure under route B. The raw values are kept as a control (increment per halving
 -> r ln 2). """
+
+import warnings
+
+# torch internals, not ours (same filters as pytest in pyproject.toml): functorch's jvp
+# decompositions use torch.jit.script (deprecated on Python 3.14), and torch.func.linearize's
+# constant folding trips an fx warning
+warnings.filterwarnings("ignore", "`torch.jit.script` is not supported in Python 3.14", FutureWarning)
+warnings.filterwarnings("ignore", "Attempted to insert a get_attr Node", UserWarning)

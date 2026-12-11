@@ -1,7 +1,12 @@
 """ dt convergence of the mean field on the E1 operating points, for both route-B kernels:
 sigma, r_mean, r_max and the period at dt = 2 ... 1/32; the observed orders, the
 Richardson limit, and whether poisson_logit and poisson_cloglog reach the same limit (they are
-one continuous-time model under two discretization maps, so they must). """
+one continuous-time model under two discretization maps, so they must).
+
+    uv run scripts/dt_convergence.py run
+    uv run scripts/dt_convergence.py plot
+
+(rdme.cli: `list` for the names, `-h` per subcommand for the options.) """
 
 from pathlib import Path
 
@@ -10,79 +15,68 @@ import torch
 
 import rdme.analysis as an
 import rdme.helpers as hlp
-from rdme.mean_field import RDMIsingModel
-from rdme.setups import E1
+from rdme import cli
+from rdme.setups import SYSTEMS as SETUPS
 
-# ── Parameters ────────────────────────────────────────────────────────────────
+# ── Defaults ──────────────────────────────────────────────────────────────────
 
-# two of the E1 points of rdme.setups, a fixed point and a cycle
-POINTS = {n: E1.point(n) for n in ("f3det.J.async", "f3det.J.cycle")}
-
-HAZARDS = ("poisson_cloglog", "poisson_logit")
-IC      = "silent"
-AGE_MAX = 25.0              # ms, only read by the "random" start
-
-# numerical parameters
-DTS    = (2.0, 1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125)  # ms, halving; each must divide t_abs
-TOL    = 1e-2
-DEVICE = 'cpu'
-T_EQUI, T_MEAS = 5000.0, 3000.0   # ms, as sigma_order.py runs E1
+DEFAULTS = dict(
+    system="E1",
+    preset=["f3det.J.async", "f3det.J.cycle"],   # a fixed point and a cycle
+    hazards=["poisson_cloglog", "poisson_logit"],
+    ic="silent",
+    age_max=25.0,               # ms, only read by the "random" start
+    dts=[2.0, 1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125],  # ms, halving; each must divide t_abs
+    tol=1e-2,
+    t_equi=5000.0,              # ms, as sigma_order.py runs E1
+    t_meas=3000.0,
+    device="cpu",
+)
 P_RANGE = (0.5, 3.0)        # an observed order outside this is "out of range"
 RTOL    = 1e-5              # a sequence whose spread is below this, relative, is converged
 ZERO    = 1e-6              # sigma below this many nats per spike (sigma / r_mean) is zero
 
-run_sim  = True
-run_plot = True
-
-
-# ── Paths, dicts & switches ──────────────────────────────────────────────────
-
-ROOT = Path(__file__).parents[1]
-FIG  = Path(__file__).parent / "figures" / Path(__file__).stem / "E1"
 KEYS = ("m_tot", "sigma_tot")
 OBS  = {"sigma": "σ (nats / neuron / s)", "r_mean": "mean r (Hz)", "r_max": "max r (Hz)",
         "period": "period (ms)"}
 
 
-def params(name: str, hazard: str, dt: float) -> dict:
-    return dict(POINTS[name], dt=dt, hazard=hazard)
+def options(p):
+    p.add_argument("--t-equi", type=float, default=DEFAULTS["t_equi"], help="ms")
+    p.add_argument("--t-meas", type=float, default=DEFAULTS["t_meas"], help="ms")
 
 
-def cache(name: str, hazard: str, dt: float) -> Path:
-    return hlp.cache_path(Path(__file__).stem,
-                          dict(params(name, hazard, dt), t_equi=T_EQUI, t_meas=T_MEAS,
-                               tol=TOL, ic=IC, age_max=AGE_MAX),
-                          tag=f"{name}-{hazard}-dt{dt:g}", root=ROOT / "cache")
+def units(s) -> list[tuple]:
+    """ One run per (point, hazard, dt). """
+    return [(name, hazard, dt) for name in s.preset for hazard in s.hazards for dt in s.dts]
 
 
 # ── Simulation ────────────────────────────────────────────────────────────────
 
-if run_sim:
-    for name in POINTS:
-        for hazard in HAZARDS:
-            for dt in DTS:
-                path = cache(name, hazard, dt)
-                if path.exists():
-                    continue
-                print(f"Running {name}, {hazard}, dt={dt:g}.")
-                p = params(name, hazard, dt)
-                mf = RDMIsingModel(**p, ic=IC, age_max=AGE_MAX, tol=TOL, device=DEVICE)
-                mf.trajectory(T=hlp.n_steps(T_EQUI, dt, name="T_EQUI"))
-                tr = mf.entropy_trajectory(T=hlp.n_steps(T_MEAS, dt, name="T_MEAS"))
-                hlp.save_atomic({"params": p, "Q": mf.Q,
-                                 "traj": {k: tr[k].cpu() for k in KEYS}}, path)
+def compute(s, u: tuple) -> dict:
+    name, hazard, dt = u
+    setup = SETUPS[s.system]
+    p = dict(setup.point(name), dt=dt, hazard=hazard)
+    print(f"Running {name}, {hazard}, dt={dt:g}.", flush=True)
+    mf = setup.mf(**p, ic=s.ic, age_max=s.age_max, tol=s.tol, device=s.device)
+    mf.trajectory(T=hlp.n_steps(s.t_equi, dt, name="t_equi"), pb=False)
+    tr = mf.entropy_trajectory(T=hlp.n_steps(s.t_meas, dt, name="t_meas"), pb=False)
+    return {"run": [{"params": p, "Q": mf.Q, "traj": {k: tr[k].cpu() for k in KEYS}}]}
 
 
 # ── Analysis & Plot ───────────────────────────────────────────────────────────
 
-if run_plot:
-
-    FIG.mkdir(parents=True, exist_ok=True)
+def plot(s, data: dict) -> None:
+    POINTS = {n: SETUPS[s.system].point(n) for n in s.preset}
+    HAZARDS, DTS = s.hazards, s.dts
+    runs = dict(zip(units(s), data["run"]))
+    fig_dir = Path(__file__).parent / "figures" / Path(__file__).stem / s.system
+    fig_dir.mkdir(parents=True, exist_ok=True)
     lines = []
 
-    def out(s=""):
-        print(s)
-        lines.append(s)
+    def out(x=""):
+        print(x)
+        lines.append(x)
 
     def limit(v, atol=0.0):
         """ (Richardson limit, observed order, verdict) of a sequence at halving dt, read off
@@ -110,7 +104,7 @@ if run_plot:
             V[hazard] = {k: [] for k in OBS}
             states = []
             for dt in DTS:
-                d = torch.load(cache(name, hazard, dt), weights_only=False)
+                d = runs[(name, hazard, dt)]
                 tr = {k: v.double() for k, v in d["traj"].items()}
                 res = an.rate_and_epr(tr, dt, POINTS[name]["t_abs"], cycles=True)
                 a, b, n = an.cycle_window(res["r"])
@@ -156,16 +150,20 @@ if run_plot:
                 ax.set_xlabel("dt (ms)")
         axs[i, 0].set_ylabel(name)
     axs[0, 0].legend(fontsize=8)
-    fig.suptitle(f"E1 mean field: dt convergence of both kernels (★ = Richardson limit; "
-                 f"{IC} start, T_equi {T_EQUI:g} ms, T_meas {T_MEAS:g} ms, whole cycles)",
+    fig.suptitle(f"{s.system} mean field: dt convergence of both kernels (★ = Richardson limit; "
+                 f"{s.ic} start, T_equi {s.t_equi:g} ms, T_meas {s.t_meas:g} ms, whole cycles)",
                  fontsize=10)
     fig.tight_layout()
-    fig.savefig(FIG / "dt_convergence.png", dpi=120)
+    fig.savefig(fig_dir / "dt_convergence.png", dpi=120)
     plt.close(fig)
 
-    (FIG / "tables.txt").write_text(
-        f"dt_convergence.py; mean field only; {HAZARDS}; {IC} start; dt {DTS}; "
-        f"T_equi {T_EQUI:g} ms, T_meas {T_MEAS:g} ms; averages over whole cycles "
+    (fig_dir / "tables.txt").write_text(
+        f"dt_convergence.py; mean field only; {tuple(HAZARDS)}; {s.ic} start; dt {tuple(DTS)}; "
+        f"T_equi {s.t_equi:g} ms, T_meas {s.t_meas:g} ms; averages over whole cycles "
         f"(analysis.cycle_window on r); orders and Richardson from analysis.observed_order / "
         f"richardson on the finest three steps with p in {P_RANGE}; converged below a relative spread of {RTOL:g}, "
         f"sigma zero below {ZERO:g} nats per spike\n\n" + "\n".join(lines) + "\n")
+
+
+if __name__ == "__main__":
+    cli.main(__file__, DEFAULTS, units=units, compute=compute, plot=plot, options=options)

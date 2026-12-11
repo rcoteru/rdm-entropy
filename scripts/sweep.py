@@ -11,9 +11,13 @@ simulating: every fixed point, its leading growth rate mu, and the bifurcations
 
 Values next to the Hopf point relax too slowly to reach their attractor within the run: they
 are classed by stability.resolve_settling, and hatched on the rate and sigma rows, whose
-numbers there are averages over a transient. """
+numbers there are averages over a transient.
 
-import time
+    uv run scripts/sweep.py run --sweep f3det.J
+    uv run scripts/sweep.py plot --sweep f3det.J
+
+(rdme.cli: `list` for the names, `-h` per subcommand for the options.) """
+
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -25,93 +29,92 @@ import rdme.analysis as an
 import rdme.helpers as hlp
 import rdme.plots as rp
 import rdme.stability as stab
+from rdme import chunks, cli
 from rdme.setups import SYSTEMS as SETUPS
 
-# ── Parameters ────────────────────────────────────────────────────────────────
+# ── Defaults ──────────────────────────────────────────────────────────────────
 
 # The systems, their points and their sweeps are rdme.setups. A sweep moves one coordinate
 # through an anchor, everything else fixed there; every point on its line is marked.
-SYSTEM, SWEEP = "E1", "f3det.J"  # "E1", "f3det.J" | "EI", "f5.w_EI"
-
-hazard  = "poisson_cloglog"
-IC      = "silent"
-TOL     = 1e-2              # age-grid truncation
-
-# numerical parameters
-dt      = 0.1               # ms
-T_EQUI, T_MEAS = 5000.0, 2000.0   # ms; a long equilibration, since next to the Hopf point
-                                  # values relax over seconds (stability.resolve_settling)
-T_SHOW  = 200.0             # ms of r_E kept per value, for the image
-BIF_TOL = 0.01              # bisection of each bifurcation, in the cut's units
-DEVICE  = "cuda" if torch.cuda.is_available() else "cpu"
-
-run_sim   = True
-run_plot  = True
-show      = False   # open the figures at the end; they are saved either way
-overwrite = False   # the hash covers every parameter, so this is only for a change to the CODE
+DEFAULTS = dict(
+    system="E1", sweep="f3det.J",  # "E1", "f3det.J" | "EI", "f5.w_EI"
+    hazard="poisson_cloglog",
+    ic="silent",
+    tol=1e-2,                   # age-grid truncation
+    dt=0.1,                     # ms
+    t_equi=5000.0,              # ms; a long equilibration, since next to the Hopf point values
+    t_meas=2000.0,              # relax over seconds (stability.resolve_settling)
+    t_show=200.0,               # ms of r_E kept per value, for the image
+    bif_tol=0.01,               # bisection of each bifurcation, in the cut's units
+    tile=512,                   # values per unit; a batch shares one age grid, so a tile
+                                # smaller than the sweep changes the numbers slightly
+    fp_tile=256,                # values per scan_cut: bounds the GPU memory of the power iteration
+    device="cuda" if torch.cuda.is_available() else "cpu",
+)
+show = False   # open the figures at the end; they are saved either way
 
 
-# ── Paths, dicts & switches ──────────────────────────────────────────────────
-
-ROOT = Path(__file__).parents[1]
-FIG  = Path(__file__).parent / "figures" / Path(__file__).stem / f"{SYSTEM}-{SWEEP}"
-
-SETUP  = SETUPS[SYSTEM]
-CUT    = SETUP.sweeps[SWEEP]
-VALUES = CUT.values()
-FIXED  = {k: v for k, v in SETUP.coords(CUT.at, CUT.chart).items() if k != CUT.axis}
-POPS   = SETUP.pops
-# the points on the cut and inside its range, name: value
-PRESETS = {n: c[CUT.axis] for n, c in SETUP.on_slice(CUT.at, (CUT.axis,), CUT.chart).items()
-           if CUT.lo <= c[CUT.axis] <= CUT.hi}
+def options(p):
+    p.add_argument("--t-equi", type=float, default=DEFAULTS["t_equi"], help="ms")
+    p.add_argument("--t-meas", type=float, default=DEFAULTS["t_meas"], help="ms")
 
 
-def model_kw() -> dict:
-    return dict(FIXED, dt=dt, hazard=hazard)
+# ── The cut ───────────────────────────────────────────────────────────────────
+
+def cut(s):
+    """ (system, sweep, coordinates fixed along it). """
+    setup = SETUPS[s.system]
+    sw = setup.sweeps[s.sweep]
+    return setup, sw, {k: v for k, v in setup.coords(sw.at, sw.chart).items() if k != sw.axis}
 
 
-def build(v, device, **kw):
+def build(s, v, device, **kw):
     """ The cut's batch at the values v, for stability.scan_cut. """
-    return SETUP.batch(**SETUP.params(dict(FIXED, **{CUT.axis: v}), CUT.chart), dt=dt,
-                       hazard=hazard, device=device, **kw)
+    setup, sw, fixed = cut(s)
+    return setup.batch(**setup.params(dict(fixed, **{sw.axis: v}), sw.chart), dt=s.dt,
+                       hazard=s.hazard, device=device, **kw)
 
 
-def cache(tag: str) -> Path:
-    key = dict(model_kw(), axis=CUT.axis, values=VALUES, tol=TOL)
-    key |= (dict(ic=IC, t_equi=T_EQUI, t_meas=T_MEAS, t_show=T_SHOW) if tag == "sim"
-            else dict(bif_tol=BIF_TOL))    # the fixed points do not depend on the run
-    return hlp.cache_path(Path(__file__).stem, key, tag=f"{SYSTEM}-{SWEEP}-{tag}",
-                          root=ROOT / "cache")
+def units(s) -> list[range]:
+    return chunks.tiles(cut(s)[1].n, s.tile)
 
 
 # ── Simulation ────────────────────────────────────────────────────────────────
 
-if run_sim:
-    M = len(POPS)
-    path = cache("sim")
-    if overwrite or not path.exists():
-        print(f"{SYSTEM} {SWEEP}: {len(VALUES)} mean fields at dt={dt:g} on {DEVICE}.")
-        t0 = time.time()
-        mf = build(VALUES, DEVICE, ic=IC, tol=TOL)
-        mf.trajectory(T=hlp.n_steps(T_EQUI, dt, name="T_EQUI"), pb=False)
-        tr = mf.entropy_trajectory(T=hlp.n_steps(T_MEAS, dt, name="T_MEAS"), pb=False)
-        hz = lambda x, x_tot: (torch.cat([x, x_tot[..., None]], -1) if M > 1 else x) / dt * 1e3
-        r, s = hz(tr["m"], tr["m_tot"]), hz(tr["sigma"], tr["sigma_tot"])   # (B, T, P)
-        out = an.cycle_summary(r, s, dt)
-        out |= {"values": VALUES, "Q": mf.Q,
-                "attractor": stab.classify_attractor(r[..., :M]),
-                "r_show": r[:, -hlp.n_steps(T_SHOW, dt, name="T_SHOW"):, 0].float()}
-        hlp.save_atomic(out, path)
-        print(f"  Q = {mf.Q}, {time.time() - t0:.1f} s. Saved to {path}.")
+def compute(s, idx: range) -> dict:
+    """ One tile of the cut: the run at each value, and its fixed points (fp_tile at a time). """
+    setup, sw, _ = cut(s)
+    M = len(setup.pops)
+    values = sw.values()[idx.start:idx.stop]
+    mf = build(s, values, s.device, ic=s.ic, tol=s.tol)
+    mf.trajectory(T=hlp.n_steps(s.t_equi, s.dt, name="t_equi"), pb=False)
+    tr = mf.entropy_trajectory(T=hlp.n_steps(s.t_meas, s.dt, name="t_meas"), pb=False)
+    hz = lambda x, x_tot: (torch.cat([x, x_tot[..., None]], -1) if M > 1 else x) / s.dt * 1e3
+    r, sg = hz(tr["m"], tr["m_tot"]), hz(tr["sigma"], tr["sigma_tot"])   # (B, T, P)
+    out = an.cycle_summary(r, sg, s.dt)
+    out |= {"values": values, "Q": torch.full((len(values),), mf.Q),
+            "attractor": stab.classify_attractor(r[..., :M]),
+            "r_show": r[:, -hlp.n_steps(s.t_show, s.dt, name="t_show"):, 0].float()}
+    print(f"  values {idx.start}..{idx.stop - 1}: Q = {mf.Q}", flush=True)
+    del tr, r, sg
 
-    path = cache("fp")
-    if overwrite or not path.exists():
-        print(f"{SYSTEM} {SWEEP}: fixed points and bifurcations.")
-        t0 = time.time()
-        scan = stab.scan_cut(build, VALUES.tolist(), device=DEVICE)
-        bifs = stab.find_bifurcations(scan, build, tol=BIF_TOL)
-        hlp.save_atomic({"scan": scan, "bifs": bifs}, path)
-        print(f"  {time.time() - t0:.1f} s. Saved to {path}.")
+    out["scan"] = []
+    for sub in chunks.tiles(len(values), s.fp_tile):
+        out["scan"] += stab.scan_cut(lambda v, device: build(s, v, device),
+                                     values[sub.start:sub.stop].tolist(), device=s.device)
+    return out
+
+
+def bifurcations(s, scan: list[dict]) -> list[dict]:
+    """ stability.find_bifurcations on the merged scan: the bisections need the whole cut, so
+    they are not a tile's. Minutes on the CPU (ARPACK), so kept next to the cache file. """
+    path = cli.cache_file(__file__, s).with_suffix(".bifs.pt")
+    if not path.exists():
+        print(f"{s.system} {s.sweep}: bifurcations.", flush=True)
+        bifs = stab.find_bifurcations(scan, lambda v, device: build(s, v, device),
+                                      tol=s.bif_tol)
+        hlp.save_atomic({"settings": cli.settings(s), "bifs": bifs}, path)
+    return torch.load(path, weights_only=False)["bifs"]
 
 
 # ── Analysis & Plot ───────────────────────────────────────────────────────────
@@ -131,17 +134,21 @@ def shade(ax, x, classes):
         i = j + 1
 
 
-if run_plot:
-    label = SETUP.axes[CUT.axis].label
+def plot(s, ref: dict) -> None:
+    setup, CUT, FIXED = cut(s)
+    POPS, T_SHOW = setup.pops, s.t_show
+    # the points on the cut and inside its range, name: value
+    PRESETS = {n: c[CUT.axis] for n, c in setup.on_slice(CUT.at, (CUT.axis,), CUT.chart).items()
+               if CUT.lo <= c[CUT.axis] <= CUT.hi}
+    label = setup.axes[CUT.axis].label
     pops = POPS + (("tot",) if len(POPS) > 1 else ())
-    ref = torch.load(cache("sim"), weights_only=False)
-    fp = torch.load(cache("fp"), weights_only=False)
-    x = VALUES.numpy()
-    stable = torch.tensor([bool((s["mu"] < 0).any()) for s in fp["scan"]])
+    fp = {"scan": ref["scan"], "bifs": bifurcations(s, ref["scan"])}
+    x = ref["values"].numpy()
+    stable = torch.tensor([bool((sc["mu"] < 0).any()) for sc in fp["scan"]])
     classes = stab.resolve_settling(ref["attractor"], stable, ref["amp_ratio"])
     edges = np.concatenate([[x[0]], (x[1:] + x[:-1]) / 2, [x[-1]]])
 
-    print(f"\n=== {SYSTEM} {SWEEP}: bifurcations")
+    print(f"\n=== {s.system} {s.sweep}: bifurcations")
     for b in fp["bifs"]:
         extra = (f"unstable {b['side']}, {b['freq_hz']:.2f} Hz" if b["kind"] != "saddle-node"
                  else f"{b['counts'][0]} -> {b['counts'][1]} fixed points")
@@ -149,8 +156,8 @@ if run_plot:
 
     fig, axs = plt.subplots(4, 1, sharex=True, figsize=(10, 12),
                             gridspec_kw=dict(height_ratios=[1.2, 1, 1, 0.8]))
-    fig.suptitle(f"{SYSTEM}: mean field along {label} through {CUT.at}  ·  {hazard}, "
-                 f"dt = {dt:g} ms, {IC} start, T_equi {T_EQUI:g} + T_meas {T_MEAS:g} ms",
+    fig.suptitle(f"{s.system}: mean field along {label} through {CUT.at}  ·  {s.hazard}, "
+                 f"dt = {s.dt:g} ms, {s.ic} start, T_equi {s.t_equi:g} + T_meas {s.t_meas:g} ms",
                  fontsize=9)
 
     # r_E over the last T_SHOW ms, against the cut
@@ -182,9 +189,9 @@ if run_plot:
 
     # fixed points: leading growth rate
     ax = axs[3]
-    for s in fp["scan"]:
-        for mu in s["mu"]:
-            ax.plot(s["value"], float(mu), ".", color="k" if mu < 0 else "C3", ms=4)
+    for sc in fp["scan"]:
+        for mu in sc["mu"]:
+            ax.plot(sc["value"], float(mu), ".", color="k" if mu < 0 else "C3", ms=4)
     ax.axhline(0, color="k", lw=0.8)
     ax.set_ylabel("μ of each fixed point (1/ms)")
     ax.set_xlabel(label)
@@ -217,6 +224,12 @@ if run_plot:
         ax.legend(fontsize=7, ncol=2)
     fig.tight_layout()
 
-    rp.save({"sweep": fig}, dir=FIG, stamp=False)
+    rp.save({"sweep": fig},
+            dir=Path(__file__).parent / "figures" / Path(__file__).stem / f"{s.system}-{s.sweep}",
+            stamp=False)
     if show:
         plt.show()
+
+
+if __name__ == "__main__":
+    cli.main(__file__, DEFAULTS, units=units, compute=compute, plot=plot, options=options)

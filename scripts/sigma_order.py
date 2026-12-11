@@ -2,7 +2,12 @@
 (rdme.setups): per population and, for E-I, the aggregate, sigma, r_mean, r_max and the period
 at dt = 0.2, 0.1, 0.05, the observed orders and the Richardson values of sigma; the per-halving
 increments of H_fwd and H_rev against r_mean ln 2, and from them a resolved / unresolved
-verdict per point; and the phase profile of the per-step sigma. """
+verdict per point; and the phase profile of the per-step sigma. 
+
+    uv run scripts/sigma_order.py run --system E1
+    uv run scripts/sigma_order.py plot --system E1
+
+(rdme.cli: `list` for the names, `-h` per subcommand for the options.) """
 
 import math
 from pathlib import Path
@@ -12,106 +17,99 @@ import torch
 
 import rdme.analysis as an
 import rdme.helpers as hlp
+from rdme import cli
 from rdme.setups import SYSTEMS as SETUPS
 
-# ── Parameters ────────────────────────────────────────────────────────────────
+# ── Defaults ──────────────────────────────────────────────────────────────────
 
 # per system: the points of rdme.setups to run, and the run lengths (T_equi, T_meas), ms
 RUNS = {
-    "E1": dict(points=("f3det.J.onset", "f3det.J.cycle"),
+    "E1": dict(points=["f3det.J.onset", "f3det.J.cycle"],
                t=(5000.0, 3000.0)),
-    "EI": dict(points=("f5.w_EI.onset", "f5.w_EI.cycle"),
+    "EI": dict(points=["f5.w_EI.onset", "f5.w_EI.cycle"],
                t=(1000.0, 2000.0)),
 }
-SYSTEM = "E1"    # "E1" | "EI"
-
-hazard  = "poisson_cloglog"
-IC      = "silent"
-AGE_MAX = 25.0              # ms, only read by the "random" start
-
-# numerical parameters
-DTS    = (0.2, 0.1, 0.05)   # ms, halving; each must divide t_abs
-TOL    = 1e-2
-DEVICE = 'cpu'
-N_BINS = 400                # phase bins of the profiles
+DEFAULTS = dict(
+    system="E1",                # "E1" | "EI"
+    # the system's RUNS unless given
+    preset=lambda s: RUNS[s["system"]]["points"],
+    t_equi=lambda s: RUNS[s["system"]]["t"][0],
+    t_meas=lambda s: RUNS[s["system"]]["t"][1],
+    hazard="poisson_cloglog",
+    ic="silent",
+    age_max=25.0,               # ms, only read by the "random" start
+    dts=[0.2, 0.1, 0.05],       # ms, halving; each must divide t_abs
+    tol=1e-2,
+    device="cpu",
+)
+N_BINS  = 400               # phase bins of the profiles
 P_RANGE = (0.5, 3.0)        # an observed order outside this is "out of range"
 REM_TOL = 0.05              # H_rev remainder above this fraction of r_mean ln 2 is unresolved.
                             # 5 % for the presets (2026-11-19); likely lowered for the paper
 
-run_sim   = True
-run_plot  = True
-overwrite = False   # the hash covers every parameter, so this is only for a change to the CODE
+KEYS = ("m", "sigma", "H_fwd", "H_rev", "m_tot", "sigma_tot", "H_fwd_tot", "H_rev_tot")
 
 
-# ── Paths, dicts & switches ──────────────────────────────────────────────────
-
-ROOT   = Path(__file__).parents[1]
-FIG    = Path(__file__).parent / "figures" / Path(__file__).stem / SYSTEM
-SETUP  = SETUPS[SYSTEM]
-POINTS = {n: SETUP.point(n) for n in RUNS[SYSTEM]["points"]}
-T_EQUI, T_MEAS = RUNS[SYSTEM]["t"]
-KEYS   = ("m", "sigma", "H_fwd", "H_rev", "m_tot", "sigma_tot", "H_fwd_tot", "H_rev_tot")
-POPS   = SETUP.pops + (("tot",) if len(SETUP.pops) > 1 else ())
+def options(p):
+    p.add_argument("--t-equi", type=float, help="ms (default: the system's, RUNS)")
+    p.add_argument("--t-meas", type=float, help="ms (default: the system's, RUNS)")
 
 
-def params(name: str, dt: float) -> dict:
-    return dict(POINTS[name], dt=dt, hazard=hazard)
-
-
-def cache(name: str, dt: float) -> Path:
-    return hlp.cache_path(Path(__file__).stem,
-                          dict(params(name, dt), t_equi=T_EQUI, t_meas=T_MEAS, tol=TOL,
-                               ic=IC, age_max=AGE_MAX),
-                          tag=f"{name}-dt{dt:g}", root=ROOT / "cache")
+def units(s) -> list[tuple]:
+    """ One run per (point, dt). """
+    return [(name, dt) for name in s.preset for dt in s.dts]
 
 
 # ── Simulation ────────────────────────────────────────────────────────────────
 
-if run_sim:
-    for name in POINTS:
-        for dt in DTS:
-            path = cache(name, dt)
-            if path.exists() and not overwrite:
-                continue
-            print(f"Running {name} at dt={dt:g}.")
-            mf = SETUP.mf(**params(name, dt), ic=IC, age_max=AGE_MAX, tol=TOL, device=DEVICE)
-            mf.trajectory(T=hlp.n_steps(T_EQUI, dt, name="T_EQUI"))
-            tr = mf.entropy_trajectory(T=hlp.n_steps(T_MEAS, dt, name="T_MEAS"))
-            hlp.save_atomic({"params": params(name, dt), "Q": mf.Q, "t_equi": T_EQUI,
-                             "t_meas": T_MEAS, "mf_traj2": {k: tr[k].cpu() for k in KEYS}},
-                            path)
-            print(f"Saved to {path}.")
+def compute(s, u: tuple) -> dict:
+    name, dt = u
+    setup = SETUPS[s.system]
+    p = dict(setup.point(name), dt=dt, hazard=s.hazard)
+    print(f"Running {name} at dt={dt:g}.", flush=True)
+    mf = setup.mf(**p, ic=s.ic, age_max=s.age_max, tol=s.tol, device=s.device)
+    mf.trajectory(T=hlp.n_steps(s.t_equi, dt, name="t_equi"), pb=False)
+    tr = mf.entropy_trajectory(T=hlp.n_steps(s.t_meas, dt, name="t_meas"), pb=False)
+    return {"run": [{"params": p, "Q": mf.Q, "t_equi": s.t_equi, "t_meas": s.t_meas,
+                     "mf_traj2": {k: tr[k].cpu() for k in KEYS}}]}
 
 
 # ── Analysis & Plot ───────────────────────────────────────────────────────────
 
-def series(tr: dict, pop: str, key: str, dt: float) -> torch.Tensor:
+def series(tr: dict, pop: str, key: str, dt: float, pops: tuple) -> torch.Tensor:
     """ A per-step trace of one population (or the aggregate), per unit time (1/s). """
-    x = tr[key + "_tot"] if pop == "tot" else tr[key][:, POPS.index(pop)]
+    x = tr[key + "_tot"] if pop == "tot" else tr[key][:, pops.index(pop)]
     return x.double() / dt * 1e3
 
 
-if run_plot:
+def plot(cfg, data: dict) -> None:
+    SYSTEM, SETUP, DTS = cfg.system, SETUPS[cfg.system], cfg.dts
+    hazard, IC, T_EQUI, T_MEAS = cfg.hazard, cfg.ic, cfg.t_equi, cfg.t_meas
+    POINTS = {n: SETUP.point(n) for n in cfg.preset}
+    POPS = SETUP.pops + (("tot",) if len(SETUP.pops) > 1 else ())
+    FIG = Path(__file__).parent / "figures" / Path(__file__).stem / SYSTEM
+    runs = dict(zip(units(cfg), data["run"]))
+    series_ = lambda tr, pop, key, dt: series(tr, pop, key, dt, POPS)
 
     FIG.mkdir(parents=True, exist_ok=True)
     lines = []
     P0 = POPS[0]    # the population whose cycles set the window and the phase
 
-    def out(s=""):
-        print(s)
-        lines.append(s)
+    def out(x=""):
+        print(x)
+        lines.append(x)
 
     for name in POINTS:
         R = {}
         for dt in DTS:
-            tr = torch.load(cache(name, dt), weights_only=False)["mf_traj2"]
+            tr = runs[(name, dt)]["mf_traj2"]
             # whole cycles of r_E, one window for every population
-            a, b, n = an.cycle_window(series(tr, P0, "m", dt))
-            R[dt] = {"n": n, "ratio": an.cycle_amplitude_ratio(series(tr, P0, "m", dt)),
+            a, b, n = an.cycle_window(series_(tr, P0, "m", dt))
+            R[dt] = {"n": n, "ratio": an.cycle_amplitude_ratio(series_(tr, P0, "m", dt)),
                      "per": (b - a) * dt / n if n else float("nan")}
             for p in POPS:
-                r, s = series(tr, p, "m", dt), series(tr, p, "sigma", dt)
-                hf, hr = series(tr, p, "H_fwd", dt), series(tr, p, "H_rev", dt)
+                r, s = series_(tr, p, "m", dt), series_(tr, p, "sigma", dt)
+                hf, hr = series_(tr, p, "H_fwd", dt), series_(tr, p, "H_rev", dt)
                 R[dt][p] = dict(r=r, s=s, rbar=r[a:b].mean().item(), rmax=r[a:b].max().item(),
                                 sig=s[a:b].mean().item(), Hf=hf[a:b].mean().item(),
                                 Hr=hr[a:b].mean().item(),
@@ -188,3 +186,7 @@ if run_plot:
         f"population's H_rev grows faster than r_mean ln 2 by more than {REM_TOL:g} r_mean ln 2 "
         f"at the finer halving (the E1 cycle points have remainders from -4.5 % to +1 %)\n\n"
         + "\n".join(lines) + "\n")
+
+
+if __name__ == "__main__":
+    cli.main(__file__, DEFAULTS, units=units, compute=compute, plot=plot, options=options)
