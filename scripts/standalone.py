@@ -1,7 +1,12 @@
 """ Mean field vs spin network for one system at a time, E1 (single excitatory population) or E-I
 (two populations): the conventions table per population, the fixed points, then rate and
 entropy production folded over the cycle, the last stretch of both, sigma against r and the
-age distributions (mf_vs_sm); for E-I also the attractor in the (r_E, r_I) plane. """
+age distributions (mf_vs_sm); for E-I also the attractor in the (r_E, r_I) plane.
+
+    uv run scripts/standalone.py run --preset f3det
+    uv run scripts/standalone.py plot --preset f3det
+
+(rdme.runs.cli: `list` for the names, `-h` per subcommand for the options.) """
 
 import math
 import time
@@ -16,125 +21,88 @@ from scipy.sparse.linalg import ArpackNoConvergence
 
 import rdme.analysis as an
 import rdme.equations as eq
+from rdme.runs import cli
 from rdme.runs import figs as rf
-from rdme.runs import io
 from rdme.setups import SYSTEMS as SETUPS
 
-# ── Parameters ────────────────────────────────────────────────────────────────
+# ── Defaults ──────────────────────────────────────────────────────────────────
 
-# The models and their points are rdme.setups; per system here: fixed_points options, and the
-# parameters shown in the title (name: label)
-SYSTEMS = {
-    "E1": dict(fp={},
-               shown={k: k for k in ("J", "E", "beta", "theta", "tau_m", "u_r", "tau_s",
-                                     "nu0", "t_abs")}),
-    "EI": dict(fp={},
-               shown={"w_EE": "w(E→E)", "w_EI": "w(E→I)", "w_IE": "w(I→E)", "w_II": "w(I→I)",
-                      "E_exc": "E_exc", "E_inh": "E_inh"}),
+DEFAULTS = dict(
+    system="E1", preset=["f3det"],   # points of the system in rdme.setups
+    N=20000,                    # spins in the network model
+    hazard="poisson_cloglog",
+    ic="silent",                # "silent" | "random", the same start for both models
+    age_max=25.0,               # ms, age window of the "random" start
+    dt=0.1,                     # ms, solver step; must divide t_abs
+    tol=1e-2,                   # truncation tolerance: sets the mean field's Q and the spin
+                                # EPR's lookahead
+    t_equi=10000.0,             # ms: equilibration, then entropy recording; t_meas holds
+    t_meas=2000.0,              # >= 30 periods on the oscillating presets; t_equi long for
+                                # f3fast, whose cycle grows at ~0.005 /ms
+    spikes=False,               # keep the spin raster of the recording, for the spin ISI CV;
+                                # int8 (t_meas/dt, N): 400 MB at the defaults
+    device="cpu",               # faster than cuda for a single system
+)
+# the parameters shown in the title, per system (name: label)
+SHOWN = {
+    "E1": {k: k for k in ("J", "E", "beta", "theta", "tau_m", "u_r", "tau_s", "nu0", "t_abs")},
+    "EI": {"w_EE": "w(E→E)", "w_EI": "w(E→I)", "w_IE": "w(I→E)", "w_II": "w(I→I)",
+           "E_exc": "E_exc", "E_inh": "E_inh"},
 }
-
-SYSTEM = "E1"           # "E1" | "EI"
-NAME   = "f3det"        # one of that system's points in rdme.setups
-
-N       = 20000                 # spins in the network model
-hazard  = "poisson_cloglog"     # "poisson_cloglog" | "poisson_logit" | "bernoulli"
-IC      = "silent"              # "silent" | "random", the same start for both models
-AGE_MAX = 25.0                  # ms, age window of the "random" start
-
-# numerical parameters
-dt     = 0.1       # ms, solver step; must divide t_abs
-TOL    = 1e-2      # truncation tolerance: sets the mean field's Q and the spin EPR's lookahead
-DEVICE = 'cpu'     # faster than cuda for a single system
-
-T_EQUI, T_MEAS = 10000.0, 2000.0  # ms: equilibration, then entropy recording; T_MEAS holds
-                                  # >= 30 periods on the oscillating presets; T_EQUI long
-                                  # for f3fast, whose cycle grows at ~0.005 /ms
-STORE_SPIKES = False   # keep the spin raster of the recording, for the spin ISI CV;
-                       # int8 (T_MEAS/dt, N): 400 MB at the defaults
-
-run_sim   = True
-run_plot  = True
-show      = False   # open the figures at the end; they are saved either way
-overwrite = False   # the hash covers every parameter,
-                    # so this is only for a change to the CODE
+show = False   # open the figures at the end; they are saved either way
 
 
-# ── Paths, dicts & switches ──────────────────────────────────────────────────
+def options(p):
+    p.add_argument("--N", type=int, default=DEFAULTS["N"], help="spins")
+    p.add_argument("--age-max", type=float, default=DEFAULTS["age_max"], help="ms")
+    p.add_argument("--spikes", action="store_true", help="store the spin raster (ISI CV)")
 
-SYS    = SYSTEMS[SYSTEM]
-SETUP  = SETUPS[SYSTEM]
-FIG    = Path(__file__).parent / "figures" / Path(__file__).stem / NAME
-POINT  = SETUP.point(NAME)
-POPS   = SETUP.pops
-M      = len(POPS)
-PARAMS: dict = dict(POINT, dt=dt, hazard=hazard)
-STEPS  = (eq.n_steps(T_EQUI, dt, name="T_EQUI"), eq.n_steps(T_MEAS, dt, name="T_MEAS"))
-T_ABS  = POINT["t_abs"]
 
-TITLE = (f'{NAME}  ·  hazard={hazard}  ·  dt={dt:g}  ·  ic={IC}  —  '
-         + ', '.join(f'{lab}={POINT[k]:g}' for k, lab in SYS["shown"].items()))
-
-# the parameters name the file, so a changed parameter never reads a stale cache
-CACHE = io.cache_path(Path(__file__).stem,
-                       dict(PARAMS, N=N, t_equi=T_EQUI, t_meas=T_MEAS, tol=TOL,
-                            ic=IC, age_max=AGE_MAX,
-                            # only when on, so a default run still finds its existing cache
-                            **({"spikes": True} if STORE_SPIKES else {})),
-                       tag=f"{SYSTEM}-{NAME}-{IC}", root=Path(__file__).parents[1] / "cache")
+def units(s) -> list[tuple]:
+    """ Per point the mean field, then the spins. """
+    return [(name, model) for name in s.preset for model in ("mf", "sm")]
 
 
 # ── Simulation ────────────────────────────────────────────────────────────────
 
-if run_sim and (overwrite or not CACHE.exists()):
-
-    steps1, steps2 = STEPS
-
-    print("Initializing models.")
-    sm = SETUP.sm(N, **PARAMS, ic=IC, age_max=AGE_MAX, tol=TOL, device=DEVICE)
-    mf = SETUP.mf(**PARAMS, ic=IC, age_max=AGE_MAX, tol=TOL, device=DEVICE)
-
-    # fixed points (bracketing for E1; for E-I Newton from the physical box, plus the exact 1-D
-    # starts when w(I→I) = 0), and the leading mode of each one's Jacobian: ARPACK, or the
-    # growth rate alone by power iteration where the leading modes are too degenerate for it
-    # (growth rate mu < 0 is stable)
-    roots = mf.fixed_points(**SYS["fp"])
-    mu, omega = (torch.zeros(len(roots), dtype=torch.float64),
-                 torch.zeros(len(roots), dtype=torch.float64))
-    for i, r in enumerate(roots):
-        try:
-            o = mf.leading_modes(r, k=2)
-            mu[i], omega[i] = o["mu"][0], o["omega"][0]
-        except ArpackNoConvergence:
-            mu[i], omega[i] = mf.leading_growth(r), float("nan")
-
-    print(f"Running {T_EQUI + T_MEAS:g} ms of each model "
-          f"({steps1 + steps2} steps at dt={dt:g}) on {DEVICE}.")
-    print(f"Q = {mf.Q} age bins.")
+def compute(s, u: tuple) -> dict:
+    name, model = u
+    setup = SETUPS[s.system]
+    params = dict(setup.point(name), dt=s.dt, hazard=s.hazard)
+    kw = dict(ic=s.ic, age_max=s.age_max, tol=s.tol, device=s.device)
+    steps = (eq.n_steps(s.t_equi, s.dt, name="t_equi"), eq.n_steps(s.t_meas, s.dt, name="t_meas"))
+    mf = setup.mf(**params, **kw)      # the spins' too: its Q is their age histogram's length
     t0 = time.time()
-    print("Running the mean field trajectories.")
-    mf_traj1 = mf.trajectory(T=steps1)
-    mf_traj2 = mf.entropy_trajectory(T=steps2)
-    t1 = time.time()
-    print("Running the spin model trajectories.")
-    sm_traj1 = sm.trajectory(T=steps1)
-    sm_traj2 = sm.entropy_trajectory(T=steps2, s=STORE_SPIKES)
-    t2 = time.time()
-    print(f"Mean field: {t1 - t0:.2f}s. Spin model: {t2 - t1:.2f}s.")
-
-    out = {
-        "params": PARAMS, "ic": IC, "t_equi": T_EQUI, "t_meas": T_MEAS,
-        "steps": STEPS, "N": N, "Q": mf.Q,
-        "mf_traj1": mf_traj1, "mf_traj2": mf_traj2,
-        "sm_traj1": sm_traj1, "sm_traj2": sm_traj2,
-        "p_mf": mf.p.cpu(),                 # (M, Q) age distributions, on the mean field's grid
-        "phi_mf": mf.firing_prob().cpu(),   # (M, Q) final hazards, for the stationary ISI density
-        "p_sm": sm.fdist(mf.Q).cpu(),
-        "roots": roots.cpu(),               # (R, M) overlaps
-        "mu": mu,                           # (R,) leading growth rate of each, 1/ms
-        "omega": omega,                     # (R,) and its angular frequency, rad/ms
-    }
-    io.save_atomic(out, CACHE)
-    print(f"Saved to {CACHE}.")
+    if model == "mf":
+        # fixed points (bracketing for E1; for E-I Newton from the physical box, plus the exact
+        # 1-D starts when w(I→I) = 0), and the leading mode of each one's Jacobian: ARPACK, or
+        # the growth rate alone by power iteration where the leading modes are too degenerate
+        # for it (growth rate mu < 0 is stable)
+        roots = mf.fixed_points()
+        mu, omega = (torch.zeros(len(roots), dtype=torch.float64),
+                     torch.zeros(len(roots), dtype=torch.float64))
+        for i, r in enumerate(roots):
+            try:
+                o = mf.leading_modes(r, k=2)
+                mu[i], omega[i] = o["mu"][0], o["omega"][0]
+            except ArpackNoConvergence:
+                mu[i], omega[i] = mf.leading_growth(r), float("nan")
+        print(f"{name}, mean field: Q = {mf.Q} age bins, {sum(steps)} steps.", flush=True)
+        mf.trajectory(T=steps[0])
+        out = {"traj": mf.entropy_trajectory(T=steps[1]),
+               "p": mf.p.cpu(),                 # (M, Q) age distribution
+               "phi": mf.firing_prob().cpu(),   # (M, Q) final hazard, for the stationary ISI
+               "roots": roots.cpu(),            # (R, M) overlaps
+               "mu": mu,                        # (R,) leading growth rate of each, 1/ms
+               "omega": omega}                  # (R,) and its angular frequency, rad/ms
+    else:
+        sm = setup.sm(s.N, **params, **kw)
+        print(f"{name}, {s.N} spins: {sum(steps)} steps.", flush=True)
+        sm.trajectory(T=steps[0])
+        out = {"traj": sm.entropy_trajectory(T=steps[1], s=s.spikes),
+               "p": sm.fdist(mf.Q).cpu()}       # on the mean field's age grid
+    print(f"  {time.time() - t0:.2f} s", flush=True)
+    return {"run": [out]}
 
 
 # ── Figures ───────────────────────────────────────────────────────────────────
@@ -315,25 +283,36 @@ def mf_vs_sm(r_mf: torch.Tensor, s_mf: torch.Tensor,    # (T, M) Hz and nats / n
 
 # ── Analysis & Plot ───────────────────────────────────────────────────────────
 
-def rows(traj: dict, a: int, b: int) -> dict:
+def rows(traj: dict, a: int, b: int, dt: float, t_abs: float, pops: Sequence[str]) -> dict:
     """ rate_and_epr of each population, and of the aggregate when there are two, over steps
     [a, b). """
     out = {p: an.rate_and_epr({"m_tot": traj["m"][a:b, k], "sigma_tot": traj["sigma"][a:b, k]},
-                              dt, T_ABS) for k, p in enumerate(POPS)}
-    if M > 1:
+                              dt, t_abs) for k, p in enumerate(pops)}
+    if len(pops) > 1:
         out["tot"] = an.rate_and_epr({"m_tot": traj["m_tot"][a:b],
-                                      "sigma_tot": traj["sigma_tot"][a:b]}, dt, T_ABS)
+                                      "sigma_tot": traj["sigma_tot"][a:b]}, dt, t_abs)
     return out
 
 
-if run_plot:
+def plot(s, data: dict) -> None:
+    runs = dict(zip(units(s), data["run"]))
+    for name in s.preset:
+        report(s, name, runs[(name, "mf")], runs[(name, "sm")])
+    if show:
+        plt.show()
 
-    if not CACHE.exists():
-        raise FileNotFoundError(f"{CACHE} not found. Run the simulation first.")
 
-    print(f"Plotting {CACHE.name}.")
-    d = torch.load(CACHE, weights_only=False)
-    mf_traj2, sm_traj2 = d["mf_traj2"], d["sm_traj2"]
+def report(s, name: str, mf_run: dict, sm_run: dict) -> None:
+    """ The conventions table, the fixed points and the figures of one point. """
+    setup = SETUPS[s.system]
+    POINT, POPS, dt, N = setup.point(name), setup.pops, s.dt, s.N
+    M, T_ABS = len(POPS), POINT["t_abs"]
+    FIG = Path(__file__).parent / "figures" / Path(__file__).stem / name
+    TITLE = (f"{name}  ·  hazard={s.hazard}  ·  dt={dt:g}  ·  ic={s.ic}  —  "
+             + ", ".join(f"{lab}={POINT[k]:g}" for k, lab in SHOWN[s.system].items()))
+    mf_traj2, sm_traj2 = mf_run["traj"], sm_run["traj"]
+    d = {"p_mf": mf_run["p"], "phi_mf": mf_run["phi"], "p_sm": sm_run["p"],
+         "roots": mf_run["roots"], "mu": mf_run["mu"], "omega": mf_run["omega"]}
     r_mf = mf_traj2["m"].double() / dt * 1e3       # (T, M), Hz
     r_sm = sm_traj2["m"].double() / dt * 1e3
     s_mf = mf_traj2["sigma"].double() / dt * 1e3   # (T, M), nats per neuron per s
@@ -343,8 +322,8 @@ if run_plot:
         cyc = an.rate_and_epr({"m_tot": mf_traj2["m"][:, 0],
                                "sigma_tot": mf_traj2["sigma"][:, 0]}, dt, T_ABS, cycles=True)
         a, b, n = an.cycle_window(cyc["r"])
-        out = {"Mean Field": rows(mf_traj2, a, b),
-               "Spin Model": rows(sm_traj2, 0, len(r_sm))}
+        out = {"Mean Field": rows(mf_traj2, a, b, dt, T_ABS, POPS),
+               "Spin Model": rows(sm_traj2, 0, len(r_sm), dt, T_ABS, POPS)}
 
         # ISI CV: the mean field's from the stationary ISI density of its final hazard, only
         # when settled (on a cycle or while ringing that hazard is not an ISI distribution);
@@ -433,5 +412,7 @@ if run_plot:
         figs["attractor"] = fig
 
     rf.save(figs, dir=FIG)
-    if show:
-        plt.show()
+
+
+if __name__ == "__main__":
+    cli.main(__file__, DEFAULTS, units=units, compute=compute, plot=plot, options=options)
