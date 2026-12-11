@@ -147,6 +147,11 @@ def rate_and_epr(traj: dict, dt: float, t_abs: float, *, cycles: bool = False,
                 dead_frac=r_mean * t_abs * 1e-3, n_cycles=n, state=state, amp_ratio=ratio)
 
 
+def grab_closest_idxs(vector: torch.Tensor, values: Sequence[float]) -> list[int]:
+    """ Indices of the entries of `vector` closest to each of `values`: slices of a map. """
+    return [int(torch.argmin((vector - value).abs())) for value in values]
+
+
 def per_second(traj: dict, dt: float) -> tuple[torch.Tensor, torch.Tensor]:
     """ r (Hz) and sigma (nats / neuron / s) of a batched entropy_trajectory, (B, T, P): the
     populations, and with more than one their N-weighted aggregate as a last column. """
