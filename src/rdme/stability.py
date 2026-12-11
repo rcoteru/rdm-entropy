@@ -681,6 +681,172 @@ def find_bifurcations(scan: list[dict], build, tol: float = 0.01) -> list[dict]:
     return out
 
 
+# Hopf curves on a map
+# ~~~~~~~~~~~~~~~~~~~~
+#
+# On a 2-D map a Hopf point is a solution of f(x, y, omega) = det D(e^{-i omega dt}; x, y) = 0:
+# two real equations in three unknowns, so a curve, followed by pseudo-arclength continuation
+# (docs/characteristic_equation.md §6). `build_xy(xy (B, 2), device)` gives the batch at any
+# points of the plane (setups.System.plane_batch). The unknowns are scaled, u = (x / L_x,
+# y / L_y, omega dt) with L the map's axis ranges, so a step ds is a fraction of the map.
+
+def _hopf_eval(build_xy, u: torch.Tensor, L: torch.Tensor, m_near: torch.Tensor,
+               h: float = 1e-6) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None:
+    """ At u = (X, Y, Omega): G = (Re f, Im f) (2,), its Jacobian in u (2, 3), and the fixed
+    point m (M,), followed by Newton from m_near; None if the fixed point is lost. x and y
+    derivatives by central differences of step h in u, from one batch of five systems. """
+    xy = (u[:2] * L).repeat(5, 1)
+    for k, (i, sgn) in enumerate([(0, 1), (0, -1), (1, 1), (1, -1)], start=1):
+        xy[k, i] += sgn * h * L[i]
+    mf = build_xy(xy, "cpu")
+    m, ok = mf.fp_sweep(guesses=m_near.reshape(1, -1), chunk=None, tol=1e-15)
+    if not bool(ok.all()):
+        return None
+    c = char_data(mf, m[:, 0])
+    s = torch.full((5, 1), 1j * float(u[2]), dtype=torch.complex128)
+    f, df = char_det(c, s)
+    f, df = f[:, 0], df[0, 0]
+    jac = torch.tensor([[complex((f[1] - f[2]) / (2 * h)), complex((f[3] - f[4]) / (2 * h)),
+                         complex(1j * df)]])
+    return (torch.tensor([f[0].real, f[0].imag], dtype=torch.float64),
+            torch.cat([jac.real, jac.imag]).double(), m[0, 0])
+
+
+def _tangent(jac: torch.Tensor, prev: torch.Tensor | None) -> torch.Tensor:
+    """ The unit null vector of the (2, 3) Jacobian, oriented along prev. """
+    t = torch.linalg.cross(jac[0], jac[1])
+    t = t / t.norm()
+    return -t if prev is not None and float(t @ prev) < 0 else t
+
+
+def hopf_curve(build_xy, xy0: Sequence[float], omega_dt: float, m0: torch.Tensor,
+               L: Sequence[float], box: Sequence[float], ds: float = 0.02,
+               ds_min: float = 1e-4, ds_max: float = 0.05, max_steps: int = 500,
+               tol: float = 1e-9) -> dict:
+    """ The Hopf curve through (xy0, omega dt) with fixed point m0 (a crossing's), continued in
+    both directions by pseudo-arclength (predictor along the tangent, Newton corrector on the
+    hyperplane normal to it) until it leaves box = (x_lo, x_hi, y_lo, y_hi), closes, reaches
+    omega -> 0 (a Bogdanov-Takens point, or the pair turning real), loses its fixed point, or
+    the step falls below ds_min. Returns xy (N, 2), omega (N,) in rad/ms * dt, m (N, M), and
+    `ends` (why each direction stopped). """
+    L = torch.as_tensor(L, dtype=torch.float64)
+    u0 = torch.tensor([xy0[0] / L[0], xy0[1] / L[1], omega_dt], dtype=torch.float64)
+    e0 = _hopf_eval(build_xy, u0, L, m0)
+    if e0 is None:
+        raise ValueError("hopf_curve: no fixed point at the start")
+    halves, ends = [], []
+    for sign in (1.0, -1.0):
+        u, m, t = u0, e0[2], sign * _tangent(e0[1], None)
+        pts, step, end = [], ds, "max_steps"
+        for _ in range(max_steps):
+            up = u + step * t
+            uk, mk, res = up.clone(), m, None
+            for it in range(8):
+                res = _hopf_eval(build_xy, uk, L, mk)
+                if res is None:
+                    break
+                G, jac, mk = res
+                A = torch.cat([jac, t[None]])
+                du = torch.linalg.solve(A, -torch.cat([G, (t @ (uk - up))[None]]))
+                uk = uk + du
+                if float(du.norm()) < tol:
+                    break
+            else:
+                res = None
+            if res is None:
+                step /= 2
+                if step < ds_min:
+                    end = "stalled"
+                    break
+                continue
+            u, m = uk, mk
+            t = _tangent(res[1], t)
+            pts.append((u.clone(), m.clone()))
+            if it <= 2:
+                step = min(1.5 * step, ds_max)
+            x, y = float(u[0] * L[0]), float(u[1] * L[1])
+            if not (box[0] <= x <= box[1] and box[2] <= y <= box[3]):
+                end = "left map"
+                break
+            if float(u[2]) < 1e-6:
+                end = "omega -> 0"
+                break
+            if len(pts) > 5 and float((u[:2] - u0[:2]).norm()) < step:
+                end = "closed"
+                break
+        halves.append(pts)
+        ends.append(end)
+        if end == "closed":
+            break
+    pts = [*reversed(halves[1] if len(halves) > 1 else []), (u0, e0[2]), *halves[0]]
+    U = torch.stack([p[0] for p in pts])
+    return dict(xy=U[:, :2] * L, omega_dt=U[:, 2], m=torch.stack([p[1] for p in pts]),
+                ends=ends)
+
+
+def hopf_curves(scan: list[dict], build_xy, xs: torch.Tensor, ys: torch.Tensor,
+                **kw) -> list[dict]:
+    """ Every Hopf curve a map's scan_cut result (cells y-major on the grid xs x ys) shows:
+    seeds on the grid edges where a followed fixed point turns unstable with the count
+    unchanged, each located by `crossing` along its edge and continued by hopf_curve;
+    edges within half a cell of a curve already traced are not seeded again. Crossings that
+    are not Hopf (a real eigenvalue) are skipped. kw go to hopf_curve. """
+    nx, ny = len(xs), len(ys)
+    xs, ys = xs.double(), ys.double()
+    L = torch.tensor([float(xs[-1] - xs[0]), float(ys[-1] - ys[0])], dtype=torch.float64)
+    box = (float(xs[0]), float(xs[-1]), float(ys[0]), float(ys[-1]))
+    seeds = []
+    for k in range(nx * ny):
+        for k2 in ([k + 1] if (k + 1) % nx else []) + ([k + nx] if k + nx < nx * ny else []):
+            a, b = scan[k], scan[k2]
+            if len(a["m"]) != len(b["m"]):
+                continue
+            for i, m in enumerate(a["m"]):
+                j = int(((b["m"] - m).norm(dim=-1)).argmin())
+                if bool(a["n_unstable"][i] > 0) != bool(b["n_unstable"][j] > 0):
+                    seeds.append((k, k2, i, j))
+    xy = lambda k: torch.stack([xs[k % nx], ys[k // nx]])
+    curves = []
+    for k, k2, i, j in seeds:
+        mid = 0.5 * (xy(k) + xy(k2))
+        if any(_near_polyline(mid / L, c["xy"] / L, 0.5 / (nx - 1)) for c in curves):
+            continue
+        axis = 0 if k2 == k + 1 else 1
+        fixed = xy(k)
+
+        def build_v(v, device, axis=axis, fixed=fixed):
+            v = torch.as_tensor(v, dtype=torch.float64).reshape(-1)
+            pts = fixed.repeat(len(v), 1)
+            pts[:, axis] = v
+            return build_xy(pts, device)
+
+        a, b = scan[k], scan[k2]
+        va, vb = float(xy(k)[axis]), float(xy(k2)[axis])
+        u_val, u_m = (va, a["m"][i]) if a["n_unstable"][i] > 0 else (vb, b["m"][j])
+        c, _ = _char_at(build_v, u_val, u_m)
+        lead = leading_root(c)
+        if _crossing_kind(lead["omega"], c["dt"]) != "hopf":
+            continue
+        try:
+            x = crossing(build_v, 0.5 * (va + vb), lead["omega"], u_m)
+        except ValueError:
+            continue
+        p0 = fixed.clone()
+        p0[axis] = x["value"]
+        curves.append(hopf_curve(build_xy, p0.tolist(), x["omega"] * c["dt"], x["m"], L, box,
+                                 **kw))
+    return curves
+
+
+def _near_polyline(p: torch.Tensor, P: torch.Tensor, r: float) -> bool:
+    """ Whether the point p (2,) lies within r of the polyline P (N, 2). """
+    if len(P) == 1:
+        return float((P[0] - p).norm()) < r
+    a, b = P[:-1], P[1:]
+    t = (((p - a) * (b - a)).sum(-1) / ((b - a) ** 2).sum(-1).clamp_min(1e-300)).clamp(0, 1)
+    return float((a + t[:, None] * (b - a) - p).norm(dim=-1).min()) < r
+
+
 # Attractors
 # ~~~~~~~~~~
 #

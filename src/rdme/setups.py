@@ -169,7 +169,15 @@ class System:
             xs, ys = (torch.linspace(self.axes[k].lo, self.axes[k].hi, n_grid) for k in c.axes)
             Y, X = torch.meshgrid(ys, xs, indexing="ij")
             i = torch.as_tensor(points).long().cpu()
-            free = {c.axes[0]: X.flatten()[i], c.axes[1]: Y.flatten()[i]}
+            return self.plane_batch(name, torch.stack([X.flatten()[i], Y.flatten()[i]], -1), **kw)
+        return self.batch(**self.params(self.coords(c.at, c.chart) | free, c.chart), **kw)
+
+    def plane_batch(self, name: str, xy: torch.Tensor, **kw) -> RDMNetwork:
+        """ The mean-field batch at any points xy (B, 2) of map `name`'s plane, (x, y) in its
+        axes' units, on or off its grid; everything else is the anchor's. kw as cut_batch. """
+        c = self.maps[name]
+        xy = torch.as_tensor(xy).reshape(-1, 2)
+        free = {c.axes[0]: xy[:, 0], c.axes[1]: xy[:, 1]}
         return self.batch(**self.params(self.coords(c.at, c.chart) | free, c.chart), **kw)
 
     @staticmethod
