@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Sequence
+from itertools import pairwise
 
 import torch
 
@@ -470,8 +471,8 @@ def leading_root(c: dict, n_starts: int = 32, chunk: int = 1024, tol: float = 1e
         mu_p *= 2
     th = torch.linspace(0.0, math.pi, 4 * M * Q, dtype=torch.float64)
     s = torch.complex(torch.full_like(th, mu_p * dt), th).to(c["Phi"].device)
-    dist = torch.cat([(lambda f: (f[0] / f[1]).abs())(char_det(c, s[i:i + chunk]))
-                      for i in range(0, len(s), chunk)])
+    dist = torch.cat([(f[0] / f[1]).abs() for f in (char_det(c, s[i:i + chunk])
+                                                    for i in range(0, len(s), chunk))])
     s, ok = char_roots(c, s[dist.argsort()[:n_starts]], tol=tol)
     s = s[ok]
     s = torch.complex(s.real, s.imag.abs())
@@ -652,7 +653,7 @@ def find_bifurcations(scan: list[dict], build, tol: float = 0.01) -> list[dict]:
     "above"/"below" the value), "freq_hz", "r" (Hz) and "mu" (1/ms, 0 by construction) at the
     crossing. """
     out = []
-    for a, b in zip(scan[:-1], scan[1:]):
+    for a, b in pairwise(scan):
         if len(a["m"]) != len(b["m"]):
             lo, hi = a["value"], b["value"]
             while hi - lo > tol:

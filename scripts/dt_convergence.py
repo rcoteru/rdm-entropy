@@ -13,6 +13,7 @@ aggregate, and on oscillating points the phase profile of the per-step sigma at 
 (rdme.runs.cli: `list` for the names, `-h` per subcommand for the options.) """
 
 import math
+from itertools import pairwise
 
 import matplotlib.pyplot as plt
 import torch
@@ -124,7 +125,7 @@ def limit(v, atol=0.0):
     "converged" when the spread is below RTOL relative -- there the differences are rounding
     and the observed order means nothing. """
     v = v[-3:]
-    if any(x != x for x in v):                 # nan: no period on a settled state
+    if any(math.isnan(x) for x in v):                 # nan: no period on a settled state
         return float("nan"), float("nan"), "n/a"
     if max(abs(x) for x in v) <= atol:
         return 0.0, float("nan"), "zero"
@@ -209,7 +210,7 @@ def plot(s, data: dict) -> None:
                 row("r_max", v["r_max"])
                 # the divergent part of the path entropies: r_mean ln 2 per halving
                 rem = []
-                for c, f in zip(DTS, DTS[1:]):
+                for c, f in pairwise(DTS):
                     rl = R[f][p]["r_mean"] * math.log(2)
                     dHf, dHr = R[f][p]["Hf"] - R[c][p]["Hf"], R[f][p]["Hr"] - R[c][p]["Hr"]
                     rem.append(dHr - rl)
@@ -240,7 +241,7 @@ def plot(s, data: dict) -> None:
                         out(f"    {lab:<10} both zero (below {ZERO:g} nats per spike)")
                     elif wc in ("ok", "converged") and wl in ("ok", "converged"):
                         out(f"    {lab:<10} rel diff of limits {(ll - lc) / lc:+.2e}")
-                    elif fc == fc:
+                    elif not math.isnan(fc):
                         out(f"    {lab:<10} rel diff at dt={DTS[-1]:g} {(fl - fc) / fc:+.2e}  "
                             f"({h0} {wc}, {h} {wl})")
 
@@ -250,7 +251,7 @@ def plot(s, data: dict) -> None:
                 v = V[hazard][AGG]
                 ax.plot(DTS, v[k], "o-", color=c, label=hazard)
                 lim = limit(v[k], v["atol"][k])[0]
-                if lim == lim:
+                if not math.isnan(lim):
                     ax.plot(0, lim, "*", color=c, ms=10)
             ax.set_xlim(left=-0.02)
             ax.grid(alpha=0.3)

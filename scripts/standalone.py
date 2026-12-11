@@ -258,7 +258,7 @@ def mf_vs_sm(r_mf: torch.Tensor, s_mf: torch.Tensor,    # (T, M) Hz and nats / n
                 ax.plot(float(r[j]), 0.0, "o", ms=9, mew=2, mec="k" if stable else color[p],
                         mfc=color[p] if stable else "none", ls="none",
                         label=f"{p}, fixed point ({'stable' if stable else 'unstable'})")
-        finish(ax, f"σ (nats / neuron / s)", "r (Hz)",
+        finish(ax, "σ (nats / neuron / s)", "r (Hz)",
                f"σ against r, {names(ps)} (dots: spins, {smooth_ms:g} ms mean)")
 
     # age

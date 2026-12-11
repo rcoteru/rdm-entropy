@@ -7,10 +7,10 @@ import math
 import pytest
 import torch
 
-import rdme.epr as epr
 import rdme.equations as eq
 import rdme.hazards as hzd
 from conftest import S1
+from rdme import epr
 from rdme.setups import RDMIsingModel, SpinIsingModel
 
 HZ = "poisson_cloglog"

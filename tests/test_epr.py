@@ -6,8 +6,8 @@ import math
 import pytest
 import torch
 
-from conftest import HAZ_DT, S1, SETTLED, WC
 import rdme.equations as eq
+from conftest import HAZ_DT, S1, SETTLED, WC
 from rdme.epr import (
     anchor_reverse_synaptic_term,
     compute_reverse_synaptic_term,

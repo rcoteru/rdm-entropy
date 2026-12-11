@@ -104,11 +104,11 @@ def spin_row(d: dict, period_mf: float, dt: float) -> dict:
     r = d["m_tot"].double() / dt * 1e3
     s = d["sigma_tot"].double() / dt * 1e3
     L = len(r) // N_BLOCKS
-    if period_mf == period_mf:
+    if not math.isnan(period_mf):
         L = round(max(1, (len(r) * dt / N_BLOCKS) // period_mf) * period_mf / dt)
     nb = len(r) // L
     blk = lambda x: float(x[:nb * L].reshape(nb, L).mean(1).std() / nb ** 0.5)
-    per = (an.noisy_cycles(r, dt, period_mf)[1] if period_mf == period_mf
+    per = (an.noisy_cycles(r, dt, period_mf)[1] if not math.isnan(period_mf)
            else float("nan"))
     return dict(r=float(r.mean()), r_se=blk(r), var=float(r.var()), period=per,
                 sigma=float(s.mean()), sigma_se=blk(s))
@@ -141,10 +141,10 @@ def plot(s, data: dict) -> None:
 
         S = {N: [spin_row(runs[(name, N, seed)], MF["period"], dt)
                  for seed in SEEDS] for N in NS}
-        mean = lambda N, k: sum(x[k] for x in S[N]) / len(SEEDS)
+        mean = lambda N, k, S=S: sum(x[k] for x in S[N]) / len(SEEDS)
         # error of a seed-averaged value: the block errors combined, or the seed spread for
         # the variance and period, which have no block error
-        se = lambda N, k: (math.sqrt(sum(x[k + "_se"] ** 2 for x in S[N])) / len(SEEDS)
+        se = lambda N, k, S=S: (math.sqrt(sum(x[k + "_se"] ** 2 for x in S[N])) / len(SEEDS)
                            if k + "_se" in S[N][0] else
                            float(torch.tensor([x[k] for x in S[N]]).std()) / len(SEEDS) ** 0.5)
 
@@ -174,7 +174,7 @@ def plot(s, data: dict) -> None:
             ax = axs[i, j]
             ax.errorbar(NS, [mean(N, k) for N in NS], yerr=[se(N, k) for N in NS],
                         fmt="o-", ms=4, capsize=2, label="spins")
-            if MF[k] == MF[k]:
+            if not math.isnan(MF[k]):
                 ax.axhline(MF[k], color="k", ls="--", lw=1, label="mean field")
             ax.set_xscale("log")
             ax.grid(alpha=0.3)
@@ -182,7 +182,7 @@ def plot(s, data: dict) -> None:
                 ax.set_title(LAB[k], fontsize=10)
         ax = axs[i, -1]
         ax.loglog(NS, excess.clamp_min(1e-300), "o", ms=4)
-        if p_v == p_v:
+        if not math.isnan(p_v):
             ax.loglog(NS, [a_v * N ** p_v for N in NS], "-", lw=1, label=f"N^{p_v:+.2f}")
             ax.legend(fontsize=8)
         ax.grid(alpha=0.3)

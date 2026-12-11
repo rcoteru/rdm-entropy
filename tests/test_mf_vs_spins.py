@@ -8,10 +8,9 @@ enough mass at both points to move the mean field's rate and sigma by percent. "
 import pytest
 import torch
 
-import rdme.equations as eq
-
 import conftest
 import rdme.analysis as an
+import rdme.equations as eq
 from rdme.setups import RDMIsingModel, SpinIsingModel
 
 DT = 0.25
