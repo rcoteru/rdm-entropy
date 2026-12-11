@@ -144,3 +144,56 @@ def test_resolve_settling():
     ratio = torch.tensor([0.5, 1.5, 0.5, 1.5, float("nan")])
     assert stab.resolve_settling(classes, stable, ratio) == \
         ["async", "cycle", "settling", "settling", "cycle"]
+
+
+# Bifurcation curves on a map: E1's (E, J) plane through f3det, at dt = 0.2
+E1_PLANE = dict(dt=0.2, hazard="poisson_cloglog")
+
+
+def _e1_plane(xy, device):
+    from rdme.setups import SYSTEMS
+    return SYSTEMS["E1"].plane_batch("f3det.E.J", xy, **E1_PLANE, device=device)
+
+
+def test_the_hopf_curve_passes_the_sweep_hopfs_and_ends_at_bogdanov_takens():
+    """ The closed-looking Hopf island of f3det.E.J, traced from the sweep's first Hopf at
+    E = 15: it crosses E = 15 again at the sweep's second Hopf, and ends at a
+    Bogdanov-Takens point (omega -> 0) both ways. """
+    def along_J(v, device):
+        v = torch.as_tensor(v, dtype=torch.float64).reshape(-1)
+        return _e1_plane(torch.stack([torch.full_like(v, 15.0), v], -1), device)
+    hopfs = []
+    for v0 in (160.0, 340.0):
+        m = stab._single(along_J, v0).fixed_points()[0]
+        lead = stab.leading_root(stab.char_data(stab._single(along_J, v0 + 10.0), m))
+        hopfs.append(stab.crossing(along_J, v0, lead["omega"], m))
+    L, m_max = torch.tensor([40.0, 600.0], dtype=torch.float64), 0.2 / 4.0
+    U = torch.tensor([15.0 / 40.0, hopfs[0]["value"] / 600.0, float(hopfs[0]["m"][0]) / m_max,
+                      hopfs[0]["omega"] * 0.2], dtype=torch.float64)
+    cv = stab.trace_curve(_e1_plane, "hopf", U, L, m_max, (0.0, 40.0, 0.0, 600.0))
+    assert cv["ends"] == ["omega -> 0 (Bogdanov-Takens)"] * 2
+    E, J = cv["xy"][:, 0], cv["xy"][:, 1]
+    k = torch.nonzero((E[:-1] - 15.0) * (E[1:] - 15.0) < 0).flatten()
+    crossings = [float(J[i] + (J[i + 1] - J[i]) * (15.0 - E[i]) / (E[i + 1] - E[i])) for i in k]
+    assert ((cv["xy"] - torch.tensor([15.0, hopfs[0]["value"]])).norm(dim=-1).min()
+            < 1e-6)                                       # the start, on the curve
+    assert len(crossings) == 1                            # and one strict crossing besides
+    assert crossings[0] == pytest.approx(hopfs[1]["value"], abs=0.5)   # linear between points
+
+
+def test_the_fold_curve_separates_one_fixed_point_from_three():
+    """ A fold point of f3det.E.J on the row J = 450, solved by Newton from the merging pair:
+    just left of it the system has three fixed points, just right one (or the reverse). """
+    def at(E):
+        return _e1_plane(torch.tensor([[E, 450.0]], dtype=torch.float64), "cpu").select(0)
+    roots = {E: at(E).fixed_points() for E in (12.0, 13.0)}
+    assert sorted(len(r) for r in roots.values()) == [1, 3]
+    three = roots[12.0] if len(roots[12.0]) == 3 else roots[13.0]
+    lone = roots[13.0] if len(roots[12.0]) == 3 else roots[12.0]
+    pair = three[(three - lone[0]).norm(dim=-1).argsort()[1:]]       # the two that vanish
+    L, m_max = torch.tensor([40.0, 600.0], dtype=torch.float64), 0.2 / 4.0
+    U = stab._seed(_e1_plane, "fold", torch.cat([torch.tensor([12.5 / 40.0, 450.0 / 600.0],
+                   dtype=torch.float64), pair.mean(0) / m_max]), 0, L, m_max)
+    E = float(U[0] * 40.0)
+    assert 12.0 < E < 13.0
+    assert sorted((len(at(E - 0.02).fixed_points()), len(at(E + 0.02).fixed_points()))) == [1, 3]

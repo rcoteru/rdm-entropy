@@ -681,160 +681,219 @@ def find_bifurcations(scan: list[dict], build, tol: float = 0.01) -> list[dict]:
     return out
 
 
-# Hopf curves on a map
-# ~~~~~~~~~~~~~~~~~~~~
+# Bifurcation curves on a map
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 #
-# On a 2-D map a Hopf point is a solution of f(x, y, omega) = det D(e^{-i omega dt}; x, y) = 0:
-# two real equations in three unknowns, so a curve, followed by pseudo-arclength continuation
-# (docs/characteristic_equation.md §6). `build_xy(xy (B, 2), device)` gives the batch at any
-# points of the plane (setups.System.plane_batch). The unknowns are scaled, u = (x / L_x,
-# y / L_y, omega dt) with L the map's axis ranges, so a step ds is a fraction of the map.
+# On a 2-D map (x, y) the Hopf points and the folds of the fixed points are curves, followed by
+# pseudo-arclength continuation (docs/characteristic_equation.md §6). The fixed point m is an
+# unknown alongside the parameters, so a curve goes through a fold of the fixed points onto the
+# other branch instead of losing it:
+#
+#   hopf   G(m; x, y) = 0 and det D(e^{-i omega dt}; x, y, m) = 0: M + 2 equations in (x, y, m,
+#          omega), the pair e^{+-i omega dt} on the unit circle;
+#   fold   G(m; x, y) = 0 and det D(1; x, y, m) = 0 (real): M + 1 equations in (x, y, m), an
+#          eigenvalue at +1, i.e. a saddle-node (or a branch point).
+#
+# G = m - F(m) is the overlap residual. The unknowns are scaled, U = (x / L_x, y / L_y, m / m_max,
+# [omega dt]), L the map's axis ranges and m_max = dt / t_abs (overlap_ceiling), so a step ds is
+# a fraction of the map. `build_xy(xy (B, 2), device)` gives the batch at any points of the
+# plane (setups.System.plane_batch).
 
-def _hopf_eval(build_xy, u: torch.Tensor, L: torch.Tensor, m_near: torch.Tensor,
-               h: float = 1e-6) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None:
-    """ At u = (X, Y, Omega): G = (Re f, Im f) (2,), its Jacobian in u (2, 3), and the fixed
-    point m (M,), followed by Newton from m_near; None if the fixed point is lost. x and y
-    derivatives by central differences of step h in u, from one batch of five systems. """
-    xy = (u[:2] * L).repeat(5, 1)
-    for k, (i, sgn) in enumerate([(0, 1), (0, -1), (1, 1), (1, -1)], start=1):
-        xy[k, i] += sgn * h * L[i]
-    mf = build_xy(xy, "cpu")
-    m, ok = mf.fp_sweep(guesses=m_near.reshape(1, -1), chunk=None, tol=1e-15)
-    if not bool(ok.all()):
+CURVE_KINDS = ("hopf", "fold")
+
+
+def _curve_eval(build_xy, kind: str, U: torch.Tensor, L: torch.Tensor, m_max: float,
+                h: float = 1e-6) -> tuple[torch.Tensor, torch.Tensor] | None:
+    """ The equations E (n - 1,) of `kind` at U (n,) and their Jacobian (n - 1, n): x, y and m
+    derivatives by central differences of step h in U, from one batch of 1 + 2 (2 + M)
+    systems; the omega one exactly. None where the equations are not finite. """
+    M = len(U) - 2 - (kind == "hopf")
+    nv = 2 + M
+    P = U[:nv].repeat(1 + 2 * nv, 1)
+    for k in range(nv):
+        P[1 + 2 * k, k] += h
+        P[2 + 2 * k, k] -= h
+    mf = build_xy(P[:, :2] * L, "cpu")
+    m = P[:, 2:] * m_max
+    G = mf.fp_residual(m) / m_max                                           # (P, M)
+    s = torch.full((len(P), 1), 1j * float(U[-1]) if kind == "hopf" else 0j,
+                   dtype=torch.complex128)
+    f, df = char_det(char_data(mf, m), s)
+    f = f[:, 0]
+    E = torch.cat([G, f.real[:, None]] + ([f.imag[:, None]] if kind == "hopf" else []), -1)
+    if not bool(torch.isfinite(E).all()):
         return None
-    c = char_data(mf, m[:, 0])
-    s = torch.full((5, 1), 1j * float(u[2]), dtype=torch.complex128)
-    f, df = char_det(c, s)
-    f, df = f[:, 0], df[0, 0]
-    jac = torch.tensor([[complex((f[1] - f[2]) / (2 * h)), complex((f[3] - f[4]) / (2 * h)),
-                         complex(1j * df)]])
-    return (torch.tensor([f[0].real, f[0].imag], dtype=torch.float64),
-            torch.cat([jac.real, jac.imag]).double(), m[0, 0])
+    J = torch.stack([(E[1 + 2 * k] - E[2 + 2 * k]) / (2 * h) for k in range(nv)], -1)
+    if kind == "hopf":
+        dw = 1j * df[0, 0]                                                  # d/d(omega dt)
+        J = torch.cat([J, torch.cat([torch.zeros(M, dtype=torch.float64),
+                                     torch.tensor([dw.real, dw.imag])])[:, None]], -1)
+    return E[0], J
 
 
-def _tangent(jac: torch.Tensor, prev: torch.Tensor | None) -> torch.Tensor:
-    """ The unit null vector of the (2, 3) Jacobian, oriented along prev. """
-    t = torch.linalg.cross(jac[0], jac[1])
-    t = t / t.norm()
+def _correct(ev, U: torch.Tensor, row: torch.Tensor, rhs: float, tol: float = 1e-9,
+             maxiter: int = 8) -> tuple[torch.Tensor, torch.Tensor, int] | None:
+    """ Newton on the curve's equations plus one linear condition row . U = rhs (the
+    pseudo-arclength hyperplane, or a coordinate held fixed): the corrected U, the Jacobian
+    there and the iterations used; None if it does not converge. """
+    for it in range(1, maxiter + 1):
+        r = ev(U)
+        if r is None:
+            return None
+        E, J = r
+        dU, info = torch.linalg.solve_ex(torch.cat([J, row[None]]),
+                                         -torch.cat([E, (row @ U - rhs)[None]]))
+        if int(info) != 0:
+            return None
+        U = U + dU
+        if not bool(torch.isfinite(U).all()):
+            return None
+        if float(dU.norm()) < tol:
+            r = ev(U)
+            return U, (J if r is None else r[1]), it
+    return None
+
+
+def _tangent(J: torch.Tensor, prev: torch.Tensor | None) -> torch.Tensor:
+    """ The unit null vector of the (n - 1, n) Jacobian, oriented along prev. """
+    t = torch.linalg.svd(J)[2][-1]
     return -t if prev is not None and float(t @ prev) < 0 else t
 
 
-def hopf_curve(build_xy, xy0: Sequence[float], omega_dt: float, m0: torch.Tensor,
-               L: Sequence[float], box: Sequence[float], ds: float = 0.02,
-               ds_min: float = 1e-4, ds_max: float = 0.05, max_steps: int = 500,
-               tol: float = 1e-9) -> dict:
-    """ The Hopf curve through (xy0, omega dt) with fixed point m0 (a crossing's), continued in
-    both directions by pseudo-arclength (predictor along the tangent, Newton corrector on the
-    hyperplane normal to it) until it leaves box = (x_lo, x_hi, y_lo, y_hi), closes, reaches
-    omega -> 0 (a Bogdanov-Takens point, or the pair turning real), loses its fixed point, or
-    the step falls below ds_min. Returns xy (N, 2), omega (N,) in rad/ms * dt, m (N, M), and
-    `ends` (why each direction stopped). """
+def trace_curve(build_xy, kind: str, U0: torch.Tensor, L: Sequence[float], m_max: float,
+                box: Sequence[float], ds: float = 0.02, ds_min: float = 1e-4,
+                ds_max: float = 0.02, max_steps: int = 1000) -> dict:
+    """ The curve of `kind` through the solution U0 (scaled, see above), continued both ways
+    by pseudo-arclength: predictor along the tangent, Newton corrector on the hyperplane
+    normal to it, the step growing after quick corrections and halving after failed ones.
+    Each direction stops when the curve leaves box = (x_lo, x_hi, y_lo, y_hi), closes, a Hopf
+    pair reaches omega = 0 (a Bogdanov-Takens point), m leaves [0, m_max], or the step falls
+    below ds_min ("stalled"). Returns xy (N, 2), m (N, M), omega_dt (N,) for a Hopf curve,
+    and ends, the reason each direction stopped. """
     L = torch.as_tensor(L, dtype=torch.float64)
-    u0 = torch.tensor([xy0[0] / L[0], xy0[1] / L[1], omega_dt], dtype=torch.float64)
-    e0 = _hopf_eval(build_xy, u0, L, m0)
-    if e0 is None:
-        raise ValueError("hopf_curve: no fixed point at the start")
+    ev = lambda U: _curve_eval(build_xy, kind, U, L, m_max)
+    r0 = ev(U0)
+    if r0 is None:
+        raise ValueError("trace_curve: the equations are not finite at the start")
+    M = len(U0) - 2 - (kind == "hopf")
     halves, ends = [], []
     for sign in (1.0, -1.0):
-        u, m, t = u0, e0[2], sign * _tangent(e0[1], None)
-        pts, step, end = [], ds, "max_steps"
+        U, t = U0, sign * _tangent(r0[1], None)
+        pts, step, end, near_bt = [], ds, "max_steps", False
         for _ in range(max_steps):
-            up = u + step * t
-            uk, mk, res = up.clone(), m, None
-            for it in range(8):
-                res = _hopf_eval(build_xy, uk, L, mk)
-                if res is None:
-                    break
-                G, jac, mk = res
-                A = torch.cat([jac, t[None]])
-                du = torch.linalg.solve(A, -torch.cat([G, (t @ (uk - up))[None]]))
-                uk = uk + du
-                if float(du.norm()) < tol:
-                    break
-            else:
-                res = None
+            Up = U + step * t
+            res = _correct(ev, Up, t, float(t @ Up))
             if res is None:
                 step /= 2
                 if step < ds_min:
-                    end = "stalled"
+                    end = "omega -> 0 (Bogdanov-Takens)" if near_bt else "stalled"
                     break
                 continue
-            u, m = uk, mk
-            t = _tangent(res[1], t)
-            pts.append((u.clone(), m.clone()))
-            if it <= 2:
+            # omega reaching 0, or passing it onto the mirror (conjugate) copy of the curve:
+            # a Bogdanov-Takens point, approached in halves of the step
+            bt = kind == "hopf" and (abs(float(res[0][-1])) < 1e-6
+                                     or float(res[0][-1]) * float(U0[-1]) < 0)
+            if bt and step > 4 * ds_min:
+                step /= 2
+                near_bt = True
+                continue
+            U, J, it = res
+            t = _tangent(J, t)
+            pts.append(U)
+            if it <= 3 and not near_bt:
                 step = min(1.5 * step, ds_max)
-            x, y = float(u[0] * L[0]), float(u[1] * L[1])
+            x, y = float(U[0] * L[0]), float(U[1] * L[1])
             if not (box[0] <= x <= box[1] and box[2] <= y <= box[3]):
                 end = "left map"
                 break
-            if float(u[2]) < 1e-6:
-                end = "omega -> 0"
+            if not bool(((U[2:2 + M] >= 0) & (U[2:2 + M] <= 1)).all()):
+                end = "m out of range"
                 break
-            if len(pts) > 5 and float((u[:2] - u0[:2]).norm()) < step:
+            if bt:
+                end = "omega -> 0 (Bogdanov-Takens)"
+                break
+            if len(pts) > 5 and float((U[:2] - U0[:2]).norm()) < step:
                 end = "closed"
                 break
         halves.append(pts)
         ends.append(end)
         if end == "closed":
             break
-    pts = [*reversed(halves[1] if len(halves) > 1 else []), (u0, e0[2]), *halves[0]]
-    U = torch.stack([p[0] for p in pts])
-    return dict(xy=U[:, :2] * L, omega_dt=U[:, 2], m=torch.stack([p[1] for p in pts]),
-                ends=ends)
+    U = torch.stack([*reversed(halves[1] if len(halves) > 1 else []), U0, *halves[0]])
+    out = dict(kind=kind, xy=U[:, :2] * L, m=U[:, 2:2 + M] * m_max, ends=ends)
+    if kind == "hopf":
+        out["omega_dt"] = U[:, -1].abs()
+    return out
 
 
-def hopf_curves(scan: list[dict], build_xy, xs: torch.Tensor, ys: torch.Tensor,
-                **kw) -> list[dict]:
-    """ Every Hopf curve a map's scan_cut result (cells y-major on the grid xs x ys) shows:
-    seeds on the grid edges where a followed fixed point turns unstable with the count
-    unchanged, each located by `crossing` along its edge and continued by hopf_curve;
-    edges within half a cell of a curve already traced are not seeded again. Crossings that
-    are not Hopf (a real eigenvalue) are skipped. kw go to hopf_curve. """
+def _seed(build_xy, kind: str, U: torch.Tensor, axis: int, L: torch.Tensor,
+          m_max: float) -> torch.Tensor | None:
+    """ A solution of `kind` on the grid line where coordinate 1 - axis is held at U's, by
+    Newton from U; None if it does not converge. """
+    row = torch.zeros(len(U), dtype=torch.float64)
+    row[1 - axis] = 1.0
+    res = _correct(lambda V: _curve_eval(build_xy, kind, V, L, m_max), U, row,
+                   float(U[1 - axis]), maxiter=20)
+    return None if res is None else res[0]
+
+
+def bifurcation_curves(scan: list[dict], build_xy, xs: torch.Tensor, ys: torch.Tensor,
+                       device: str = "cuda" if torch.cuda.is_available() else "cpu",
+                       **kw) -> list[dict]:
+    """ Every Hopf and fold curve a map's scan_cut result (cells y-major on the grid xs x ys)
+    shows, as trace_curve results. Seeds are the grid edges where a fixed point followed by
+    nearest neighbour turns unstable with the count unchanged (Hopf; a real eigenvalue
+    crossing is skipped) or where the count changes (fold). Each seed is solved for on its
+    edge and traced; an edge within half a cell of a curve of its kind already traced is not
+    seeded again. A Hopf curve's points carry "n_other": the eigenvalues outside the unit
+    circle besides the critical pair, so 0 where the fixed point actually loses stability,
+    counted on `device`. kw go to trace_curve. """
     nx, ny = len(xs), len(ys)
     xs, ys = xs.double(), ys.double()
     L = torch.tensor([float(xs[-1] - xs[0]), float(ys[-1] - ys[0])], dtype=torch.float64)
     box = (float(xs[0]), float(xs[-1]), float(ys[0]), float(ys[-1]))
-    seeds = []
+    probe = build_xy(torch.stack([xs[:1], ys[:1]], -1), "cpu")
+    m_max, dt = overlap_ceiling(probe), probe.dt
+    xy = lambda k: torch.stack([xs[k % nx], ys[k // nx]])
+    seeds = []                                   # (kind, k, k2, m guess, unstable side's m)
     for k in range(nx * ny):
         for k2 in ([k + 1] if (k + 1) % nx else []) + ([k + nx] if k + nx < nx * ny else []):
             a, b = scan[k], scan[k2]
             if len(a["m"]) != len(b["m"]):
+                more, less = (a, b) if len(a["m"]) > len(b["m"]) else (b, a)
+                gone = [r for r in more["m"] if not len(less["m"])
+                        or float((less["m"] - r).norm(dim=-1).min()) > 0.1 * m_max]
+                if len(gone) >= 2:
+                    seeds.append(("fold", k, k2, 0.5 * (gone[0] + gone[1])))
                 continue
             for i, m in enumerate(a["m"]):
                 j = int(((b["m"] - m).norm(dim=-1)).argmin())
-                if bool(a["n_unstable"][i] > 0) != bool(b["n_unstable"][j] > 0):
-                    seeds.append((k, k2, i, j))
-    xy = lambda k: torch.stack([xs[k % nx], ys[k // nx]])
+                ua, ub = bool(a["n_unstable"][i] > 0), bool(b["n_unstable"][j] > 0)
+                if ua != ub:
+                    seeds.append(("hopf", k, k2, m if ua else b["m"][j]))
     curves = []
-    for k, k2, i, j in seeds:
+    for kind, k, k2, m in seeds:
         mid = 0.5 * (xy(k) + xy(k2))
-        if any(_near_polyline(mid / L, c["xy"] / L, 0.5 / (nx - 1)) for c in curves):
+        if any(c["kind"] == kind and _near_polyline(mid / L, c["xy"] / L, 0.5 / (nx - 1))
+               for c in curves):
             continue
         axis = 0 if k2 == k + 1 else 1
-        fixed = xy(k)
-
-        def build_v(v, device, axis=axis, fixed=fixed):
-            v = torch.as_tensor(v, dtype=torch.float64).reshape(-1)
-            pts = fixed.repeat(len(v), 1)
-            pts[:, axis] = v
-            return build_xy(pts, device)
-
-        a, b = scan[k], scan[k2]
-        va, vb = float(xy(k)[axis]), float(xy(k2)[axis])
-        u_val, u_m = (va, a["m"][i]) if a["n_unstable"][i] > 0 else (vb, b["m"][j])
-        c, _ = _char_at(build_v, u_val, u_m)
-        lead = leading_root(c)
-        if _crossing_kind(lead["omega"], c["dt"]) != "hopf":
+        U = torch.cat([mid / L, m.double() / m_max])
+        if kind == "hopf":
+            lead = leading_root(char_data(build_xy(mid[None], "cpu").select(0), m.double()))
+            if _crossing_kind(lead["omega"], dt) != "hopf":
+                continue
+            U = torch.cat([U, torch.tensor([lead["omega"] * dt], dtype=torch.float64)])
+        U = _seed(build_xy, kind, U, axis, L, m_max)
+        lo, hi = sorted((float(xy(k)[axis]), float(xy(k2)[axis])))
+        if U is None or not lo <= float(U[axis] * L[axis]) <= hi:
             continue
-        try:
-            x = crossing(build_v, 0.5 * (va + vb), lead["omega"], u_m)
-        except ValueError:
-            continue
-        p0 = fixed.clone()
-        p0[axis] = x["value"]
-        curves.append(hopf_curve(build_xy, p0.tolist(), x["omega"] * c["dt"], x["m"], L, box,
-                                 **kw))
+        cv = trace_curve(build_xy, kind, U, L, m_max, box, **kw)
+        if kind == "hopf":
+            cv["n_other"] = torch.tensor(
+                [count_unstable(char_data(build_xy(p[None], device).select(0), mm), 1e-5)
+                 for p, mm in zip(cv["xy"], cv["m"])])
+        curves.append(cv)
     return curves
 
 

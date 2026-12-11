@@ -5,8 +5,9 @@ Mean field only, at one dt: exploration, not converged numbers.
 
 Per cell: the aggregate entropy production and rate, averaged over whole cycles of r_E, the
 peak r_E, and the attractor class; and, on the same batches with no run needed (stability.
-scan_cut), whether the cell has a stable fixed point, whose boundary is the Hopf line (a
-saddle-node where the fixed-point count changes instead). The 1-D cuts of sweep.py are drawn
+scan_cut), whether the cell has a stable fixed point. Once every tile is in, the Hopf and fold
+curves are traced through the plane from where the cells change (stability.
+bifurcation_curves), exact rather than to a cell. The 1-D cuts of sweep.py are drawn
 on the maps.
 
 Cells next to the Hopf line relax too slowly to reach their attractor within the run (their
@@ -104,6 +105,16 @@ def compute(s, cells: range) -> dict:
     return out
 
 
+def post(s, data: dict) -> dict:
+    """ The Hopf and fold curves, which need the whole map. """
+    g = plane(s)
+    build_xy = lambda xy, device: g.setup.plane_batch(s.map, xy, dt=s.dt, hazard=s.hazard,
+                                                      device=device, tol=s.tol)
+    print(f"{s.system} {s.map}: bifurcation curves.", flush=True)
+    return data | {"curves": stab.bifurcation_curves(data["scan"], build_xy, g.xs, g.ys,
+                                                     device=s.device)}
+
+
 # ── Analysis & Plot ───────────────────────────────────────────────────────────
 
 CLASSES = list(stab.ATTRACTORS)
@@ -145,9 +156,9 @@ def plot(s, d: dict) -> None:
     fig.suptitle(f"{s.system}: mean field through {g.mp.at}  ·  {s.hazard}, dt = {s.dt:g} ms, "
                  f"{s.ic} start, T_equi {s.t_equi:g} + T_meas {s.t_meas:g} ms, averages over "
                  f"whole cycles of r_E\n"
-                 f"white line: a stable fixed point exists on one side and not the other "
-                 f"(Hopf);  dashed: the fixed-point count changes (saddle-node);  hatched: "
-                 f"still in its transient at the end of the run, classed from the fixed points",
+                 f"white: Hopf (dotted: of an unstable fixed point), dashed: fold;  grey: "
+                 f"the same from the cells;  hatched: still in its transient, classed from the "
+                 f"fixed points",
                  fontsize=9)
     for ax, (v, label, norm, cmap) in zip(axs.flat, panels):
         im = ax.imshow(v, origin="lower", extent=ext, aspect="auto", norm=norm, cmap=cmap,
@@ -160,10 +171,21 @@ def plot(s, d: dict) -> None:
             for x0, y0 in transient:
                 ax.add_patch(Rectangle((x0 - dx / 2, y0 - dy / 2), dx, dy, fill=False,
                                        hatch="////", edgecolor="w", lw=0))
-        ax.contour(xs, ys, stable, levels=[0.5], colors="w", linewidths=1.5)
+        ax.contour(xs, ys, stable, levels=[0.5], colors="0.6", linewidths=0.8)
         if n_fp.max() > n_fp.min():
             ax.contour(xs, ys, n_fp, levels=np.arange(n_fp.min(), n_fp.max()) + 0.5,
-                       colors="w", linewidths=1.2, linestyles="--")
+                       colors="0.6", linewidths=0.8, linestyles="--")
+        for cv in d["curves"]:
+            xy = cv["xy"].numpy()
+            if cv["kind"] == "fold":
+                ax.plot(xy[:, 0], xy[:, 1], color="w", lw=1.5, ls="--")
+                continue
+            other = (cv["n_other"] > 0).numpy()
+            for k in range(len(xy) - 1):           # solid where it is a loss of stability
+                ax.plot(xy[k:k + 2, 0], xy[k:k + 2, 1], color="w", lw=2,
+                        ls=":" if other[k] or other[k + 1] else "-")
+        ax.set_xlim(ext[:2])
+        ax.set_ylim(ext[2:])
         for sw in g.sweeps.values():
             p = PLANE[sw.at]
             if sw.axis == XK:
@@ -189,4 +211,5 @@ def plot(s, d: dict) -> None:
 
 
 if __name__ == "__main__":
-    cli.main(__file__, DEFAULTS, units=units, compute=compute, plot=plot, options=options)
+    cli.main(__file__, DEFAULTS, units=units, compute=compute, plot=plot, options=options,
+             post=post)

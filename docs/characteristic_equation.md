@@ -132,7 +132,19 @@ A crossing at parameter v is a root on |z| = 1:
 - branch point (z = +1) or period doubling (z = −1): det D is real there. Newton on v alone.
 - saddle-node: the fixed-point count changes; still bisected on the count.
 
-The fixed point is tracked along v by Newton from the previous one.
+Along a cut the fixed point is tracked by Newton from the previous one (`crossing`).
 
-Along a 2-D map, a Hopf curve is the solution set of F(v₁, v₂, ω) = 0: two equations in three
-unknowns, continued by pseudo-arclength from a Hopf found on one line of the map.
+On a 2-D map (x, y) the bifurcations are curves, traced by pseudo-arclength continuation
+(`stability.trace_curve`, `bifurcation_curves`). The fixed point m is an unknown alongside the
+parameters, with G(m; x, y) = m − F(m) = 0 among the equations, so a curve passes through a
+fold of the fixed points onto the other branch instead of losing it:
+
+- Hopf: G = 0 and det D(e^{−iω dt}) = 0. That is M + 2 equations in (x, y, m, ω).
+- fold: G = 0 and det D(1) = 0, which is real. That is M + 1 equations in (x, y, m).
+
+Unknowns are scaled to (x/L_x, y/L_y, m/m_max, ω dt). The x, y and m derivatives are central
+differences from one batch of 1 + 2(2 + M) systems, and the ω one is exact. Seeds come from the
+grid edges where the cells change (stability for Hopf, fixed-point count for fold), each solved
+on its edge with the other coordinate held. A Hopf curve ends at a Bogdanov–Takens point,
+where ω → 0 on a fold. Past that point the same equations continue onto the mirror (conjugate)
+copy of the curve, so a change of sign of ω also ends it.
