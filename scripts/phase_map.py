@@ -35,8 +35,6 @@ from rdme.runs import chunks, cli
 from rdme.runs import figs as rf
 from rdme.setups import SYSTEMS as SETUPS
 
-import fixed_points
-
 # ── Defaults ──────────────────────────────────────────────────────────────────
 
 # The systems, their points, sweeps and maps are rdme.setups. A map moves two coordinates
@@ -91,13 +89,13 @@ def units(s) -> list[range]:
 
 def compute(s, cells: range) -> dict:
     """ One tile: the run of each cell. """
-    M = len(SETUPS[s.system].pops)
-    mf = fixed_points.build(s.system, s.map, s.n_grid, torch.arange(cells.start, cells.stop),
-                            s.dt, s.hazard, s.device, ic=s.ic, tol=s.tol)
+    setup = SETUPS[s.system]
+    mf = setup.cut_batch(s.map, torch.arange(cells.start, cells.stop), s.n_grid, dt=s.dt,
+                         hazard=s.hazard, device=s.device, ic=s.ic, tol=s.tol)
     mf.trajectory(T=eq.n_steps(s.t_equi, s.dt, name="t_equi"), pb=False)
     tr = mf.entropy_trajectory(T=eq.n_steps(s.t_meas, s.dt, name="t_meas"), pb=False)
-    hz = lambda v, v_tot: (torch.cat([v, v_tot[..., None]], -1) if M > 1 else v) / s.dt * 1e3
-    r, sg = hz(tr["m"], tr["m_tot"]), hz(tr["sigma"], tr["sigma_tot"])
+    r, sg = an.per_second(tr, s.dt)
+    M = len(setup.pops)
     out = an.cycle_summary(r, sg, s.dt)
     out["attractor"] = stab.classify_attractor(r[..., :M])
     print(f"  cells {cells.start}..{cells.stop - 1}: Q = {mf.Q}", flush=True)
@@ -118,7 +116,8 @@ def plot(s, d: dict) -> None:
     img = lambda v: v.reshape(shape).numpy()
     ext = (xs[0] - (xs[1] - xs[0]) / 2, xs[-1] + (xs[1] - xs[0]) / 2,
            ys[0] - (ys[1] - ys[0]) / 2, ys[-1] + (ys[1] - ys[0]) / 2)
-    scan = fixed_points.load(s.system, s.map, s.dt, s.hazard, s.n_grid)["scan"]
+    scan = cli.find(Path(__file__).with_name("fixed_points.py"), system=s.system, cut=s.map, dt=s.dt,
+                    hazard=s.hazard, n_grid=s.n_grid)["scan"]
     has_stable = torch.tensor([bool((x["mu"] < 0).any()) for x in scan])
     stable = img(has_stable.double())
     n_fp = img(torch.tensor([len(x["m"]) for x in scan], dtype=torch.float64))

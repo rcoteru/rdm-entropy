@@ -147,6 +147,14 @@ def rate_and_epr(traj: dict, dt: float, t_abs: float, *, cycles: bool = False,
                 dead_frac=r_mean * t_abs * 1e-3, n_cycles=n, state=state, amp_ratio=ratio)
 
 
+def per_second(traj: dict, dt: float) -> tuple[torch.Tensor, torch.Tensor]:
+    """ r (Hz) and sigma (nats / neuron / s) of a batched entropy_trajectory, (B, T, P): the
+    populations, and with more than one their N-weighted aggregate as a last column. """
+    def hz(x, x_tot):
+        return (torch.cat([x, x_tot[..., None]], -1) if x.shape[-1] > 1 else x) / dt * 1e3
+    return hz(traj["m"], traj["m_tot"]), hz(traj["sigma"], traj["sigma_tot"])
+
+
 def cycle_summary(r: torch.Tensor,      # (B, T, P) Hz; column 0 sets the cycles
                   s: torch.Tensor,      # (B, T, P) nats / neuron / s
                   dt: float,

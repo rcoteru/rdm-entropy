@@ -1,8 +1,6 @@
 """ rdme.runs.cli with a stand-in script: the subcommands, the task split, selection by name, and
 the settings that name and fill the cache file. """
 
-import time
-
 import pytest
 import torch
 
@@ -25,12 +23,11 @@ def script(tmp_path, monkeypatch):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("RDME_CACHE", str(tmp_path / "cache"))
     threads = torch.get_num_threads()
-    log, plotted, pause = [], [], [0.0]
+    log, plotted = [], []
 
     def compute(s, u):
         log.append(u)
         x = torch.arange(u.start, u.stop, dtype=torch.float64) * s.dt
-        time.sleep(pause[0])
         return {"x": x, "names": [f"c{k}" for k in u]}
 
     def main(*argv):
@@ -38,7 +35,6 @@ def script(tmp_path, monkeypatch):
                  units=lambda s: chunks.tiles(N, s.tile), compute=compute,
                  plot=lambda s, d: plotted.append((s, d)), options=options, argv=list(argv))
 
-    main.pause = pause
     yield main, log, plotted, tmp_path / "cache"
     torch.set_num_threads(threads)
 
@@ -140,3 +136,16 @@ def test_list(script, capsys):
     main("list")
     out = capsys.readouterr().out
     assert "E1 preset:" in out and "f3det.J.cycle" in out and "f5.w_EI.onset" in out
+
+
+def test_find_matches_on_the_named_settings(script):
+    main, _, _, cache = script
+    main("run", "--tile", "4")
+    main("run", "--dt", "0.05")
+    fake = cache.parent / "scripts" / "fake.py"
+    # any tile: the --tile 4 run
+    assert torch.equal(cli.find(fake, system="E1", dt=0.1)["x"],
+                       torch.arange(N, dtype=torch.float64) * 0.1)
+    assert cli.find(fake, system="E1", dt=0.05)["x"][1] == pytest.approx(0.05)
+    with pytest.raises(SystemExit, match="--dt 0.2"):
+        cli.find(fake, system="E1", dt=0.2)

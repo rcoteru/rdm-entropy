@@ -33,8 +33,6 @@ from rdme.runs import chunks, cli
 from rdme.runs import figs as rf
 from rdme.setups import SYSTEMS as SETUPS
 
-import fixed_points
-
 # ── Defaults ──────────────────────────────────────────────────────────────────
 
 # The systems, their points and their sweeps are rdme.setups. A sweep moves one coordinate
@@ -75,12 +73,11 @@ def compute(s, idx: range) -> dict:
     setup, sw, _ = cut(s)
     M = len(setup.pops)
     values = sw.values()[idx.start:idx.stop]
-    mf = fixed_points.build(s.system, s.sweep, None, values, s.dt, s.hazard, s.device,
-                            ic=s.ic, tol=s.tol)
+    mf = setup.cut_batch(s.sweep, values, dt=s.dt, hazard=s.hazard, device=s.device, ic=s.ic,
+                         tol=s.tol)
     mf.trajectory(T=eq.n_steps(s.t_equi, s.dt, name="t_equi"), pb=False)
     tr = mf.entropy_trajectory(T=eq.n_steps(s.t_meas, s.dt, name="t_meas"), pb=False)
-    hz = lambda x, x_tot: (torch.cat([x, x_tot[..., None]], -1) if M > 1 else x) / s.dt * 1e3
-    r, sg = hz(tr["m"], tr["m_tot"]), hz(tr["sigma"], tr["sigma_tot"])   # (B, T, P)
+    r, sg = an.per_second(tr, s.dt)                                     # (B, T, P)
     out = an.cycle_summary(r, sg, s.dt)
     out |= {"values": values, "Q": torch.full((len(values),), mf.Q),
             "attractor": stab.classify_attractor(r[..., :M]),
@@ -114,7 +111,8 @@ def plot(s, ref: dict) -> None:
                if CUT.lo <= c[CUT.axis] <= CUT.hi}
     label = setup.axes[CUT.axis].label
     pops = POPS + (("tot",) if len(POPS) > 1 else ())
-    fp = fixed_points.load(s.system, s.sweep, s.dt, s.hazard)
+    fp = cli.find(Path(__file__).with_name("fixed_points.py"), system=s.system, cut=s.sweep, dt=s.dt,
+                  hazard=s.hazard)
     x = ref["values"].numpy()
     stable = torch.tensor([bool((sc["mu"] < 0).any()) for sc in fp["scan"]])
     classes = stab.resolve_settling(ref["attractor"], stable, ref["amp_ratio"])

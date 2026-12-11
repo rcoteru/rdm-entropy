@@ -154,6 +154,30 @@ class System:
                 out[name] = c
         return out
 
+    def cut_points(self, name: str, n_grid: int | None = None) -> torch.Tensor:
+        """ The points of sweep or map `name`, as cut_batch takes them: the sweep's values, or
+        the n_grid**2 flat cell indices of the map. """
+        if name in self.sweeps:
+            return self.sweeps[name].values().double()
+        return torch.arange(n_grid ** 2, dtype=torch.float64)
+
+    def cut_batch(self, name: str, points: torch.Tensor, n_grid: int | None = None,
+                  **kw) -> RDMNetwork:
+        """ The mean-field batch at `points` of sweep or map `name`: values of the swept
+        coordinate (any, not only the sweep's own), or flat cell indices of the map's n_grid x
+        n_grid grid over its axes' ranges, y-major (cell k is (x[k % n_grid], y[k // n_grid])).
+        Everything else is the anchor's; kw go to batch (dt, hazard, device, ...). """
+        if name in self.sweeps:
+            c = self.sweeps[name]
+            free = {c.axis: points}
+        else:
+            c = self.maps[name]
+            xs, ys = (torch.linspace(self.axes[k].lo, self.axes[k].hi, n_grid) for k in c.axes)
+            Y, X = torch.meshgrid(ys, xs, indexing="ij")
+            i = torch.as_tensor(points).long().cpu()
+            free = {c.axes[0]: X.flatten()[i], c.axes[1]: Y.flatten()[i]}
+        return self.batch(**self.params(self.coords(c.at, c.chart) | free, c.chart), **kw)
+
     @staticmethod
     def _in_chart(p: dict, chart: Chart | None) -> dict | None:
         if chart is None:
