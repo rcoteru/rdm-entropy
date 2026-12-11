@@ -10,14 +10,13 @@ r_mean, the period and sigma should reach the mean field's values.
 (rdme.runs.cli: `list` for the names, `-h` per subcommand for the options.) """
 
 import math
-from pathlib import Path
 
 import matplotlib.pyplot as plt
 import torch
 
 import rdme.analysis as an
 import rdme.equations as eq
-from rdme.runs import cli
+from rdme.runs import cli, io
 from rdme.setups import SYSTEMS as SETUPS
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
@@ -39,6 +38,7 @@ DEFAULTS = dict(
 )
 N_BLOCKS  = 50     # blocks of T_MEAS for the error bar of the spin sigma and r_mean; on a
                    # cycle at most this many, each a whole number of mean-field periods
+show = False       # open the figures at the end; they are saved either way
 
 
 def options(p):
@@ -114,19 +114,16 @@ def spin_row(d: dict, period_mf: float, dt: float) -> dict:
                 sigma=float(s.mean()), sigma_se=blk(s))
 
 
-def plot(cfg, data: dict) -> None:
-    POINTS = {n: SETUPS[cfg.system].point(n) for n in cfg.preset}
-    NS, SEEDS, dt = tuple(cfg.N), tuple(cfg.seeds), cfg.dt
-    hazard, IC, T_EQUI, T_MEAS = cfg.hazard, cfg.ic, cfg.t_equi, cfg.t_meas
-    FIG = Path(__file__).parent / "figures" / Path(__file__).stem / cfg.system
-    runs = dict(zip(units(cfg), data["run"]))
-
-    FIG.mkdir(parents=True, exist_ok=True)
+def plot(s, data: dict) -> None:
+    POINTS = {n: SETUPS[s.system].point(n) for n in s.preset}
+    NS, SEEDS, dt = tuple(s.N), tuple(s.seeds), s.dt
+    hazard, IC, T_EQUI, T_MEAS = s.hazard, s.ic, s.t_equi, s.t_meas
+    runs = dict(zip(units(s), data["run"]))
     lines = []
 
-    def out(s=""):
-        print(s)
-        lines.append(s)
+    def out(x=""):
+        print(x)
+        lines.append(x)
 
     COLS = ("r", "var", "period", "sigma")
     LAB  = {"r": "mean r (Hz)", "var": "Var r (Hz²)", "period": "period (ms)",
@@ -142,8 +139,8 @@ def plot(cfg, data: dict) -> None:
         MF = dict(r=res["r_mean"], var=float(res["r"][a:b].var()),
                   period=(b - a) * dt / n if n else float("nan"), sigma=res["sigma_mean"])
 
-        S = {N: [spin_row(runs[(name, N, s)], MF["period"], dt)
-                 for s in SEEDS] for N in NS}
+        S = {N: [spin_row(runs[(name, N, seed)], MF["period"], dt)
+                 for seed in SEEDS] for N in NS}
         mean = lambda N, k: sum(x[k] for x in S[N]) / len(SEEDS)
         # error of a seed-averaged value: the block errors combined, or the seed spread for
         # the variance and period, which have no block error
@@ -195,19 +192,20 @@ def plot(cfg, data: dict) -> None:
     for ax in axs[-1]:
         ax.set_xlabel("N")
     axs[0, 0].legend(fontsize=8)
-    fig.suptitle(f"{cfg.system}: spin network vs mean field in N  ·  {hazard}, dt = {dt:g} ms, {IC} "
+    fig.suptitle(f"{s.system}: spin network vs mean field in N  ·  {hazard}, dt = {dt:g} ms, {IC} "
                  f"start, T_equi {T_EQUI:g} ms, T_meas {T_MEAS:g} ms, seeds {SEEDS}",
                  fontsize=10)
     fig.tight_layout()
-    fig.savefig(FIG / "N_convergence.png", dpi=120)
-    plt.close(fig)
 
-    (FIG / "tables.txt").write_text(
+    io.save_figs({"N_convergence": fig}, __file__, s.system, dpi=120)
+    (io.fig_dir(__file__, s.system) / "tables.txt").write_text(
         f"N_convergence.py; {hazard}; dt {dt:g} ms; {IC} start; T_equi {T_EQUI:g} ms, "
         f"T_meas {T_MEAS:g} ms; N {NS}, seeds {SEEDS}; mean field over whole cycles "
         f"(analysis.cycle_window), spins plain averages with block errors (whole mean-field periods on a cycle), spin "
         f"period from analysis.noisy_cycles; z = (sigma - sigma_MF) / se\n\n"
         + "\n".join(lines) + "\n")
+    if show:
+        plt.show()
 
 
 if __name__ == "__main__":

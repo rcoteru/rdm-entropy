@@ -59,14 +59,22 @@ def save_atomic(obj, path: str | Path) -> None:
     tmp.replace(path)
 
 
-def save_figs(figs: Mapping, script: str | Path, sub: str, ext: str = "png") -> list[Path]:
-    """ Save each figure of `script` as <script's folder>/figures/<script>/<sub>/<name>.<ext>
-    and return the paths. """
+def fig_dir(script: str | Path, sub: str) -> Path:
+    """ <script's folder>/figures/<script>/<sub>, created: where a script's figures and tables
+    for one system, point, sweep or map go. """
     out = Path(script).parent / "figures" / Path(script).stem / sub
     out.mkdir(parents=True, exist_ok=True)
+    return out
+
+
+def save_figs(figs: Mapping, script: str | Path, sub: str, ext: str = "png",
+              **savefig) -> list[Path]:
+    """ Save each figure as fig_dir(script, sub)/<name>.<ext> (savefig's keywords passed on)
+    and return the paths. """
+    out = fig_dir(script, sub)
     paths = []
     for name, fig in figs.items():
         paths.append(out / f"{name}.{ext}")
-        fig.savefig(paths[-1])
+        fig.savefig(paths[-1], **savefig)
     print(f"Saved {len(paths)} figure(s) to {out}: {', '.join(p.name for p in paths)}")
     return paths

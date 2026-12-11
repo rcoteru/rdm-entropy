@@ -8,14 +8,12 @@ one continuous-time model under two discretization maps, so they must).
 
 (rdme.runs.cli: `list` for the names, `-h` per subcommand for the options.) """
 
-from pathlib import Path
-
 import matplotlib.pyplot as plt
 import torch
 
 import rdme.analysis as an
 import rdme.equations as eq
-from rdme.runs import cli
+from rdme.runs import cli, io
 from rdme.setups import SYSTEMS as SETUPS
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
@@ -39,10 +37,20 @@ ZERO    = 1e-6              # sigma below this many nats per spike (sigma / r_me
 KEYS = ("m_tot", "sigma_tot")
 OBS  = {"sigma": "σ (nats / neuron / s)", "r_mean": "mean r (Hz)", "r_max": "max r (Hz)",
         "period": "period (ms)"}
+show = False   # open the figures at the end; they are saved either way
+
+
+def options(p):
+    p.add_argument("--dts", type=float, nargs="+", default=DEFAULTS["dts"],
+                   help="ms, halving, at least three; each must divide t_abs")
+    p.add_argument("--hazards", nargs="+", default=DEFAULTS["hazards"],
+                   choices=cli.SHARED["hazard"]["choices"])
 
 
 def units(s) -> list[tuple]:
     """ One run per (point, hazard, dt). """
+    if len(s.dts) < 3:
+        raise SystemExit(f"--dts: at least three steps for an observed order, not {s.dts}")
     return [(name, hazard, dt) for name in s.preset for hazard in s.hazards for dt in s.dts]
 
 
@@ -65,8 +73,6 @@ def plot(s, data: dict) -> None:
     POINTS = {n: SETUPS[s.system].point(n) for n in s.preset}
     HAZARDS, DTS = s.hazards, s.dts
     runs = dict(zip(units(s), data["run"]))
-    fig_dir = Path(__file__).parent / "figures" / Path(__file__).stem / s.system
-    fig_dir.mkdir(parents=True, exist_ok=True)
     lines = []
 
     def out(x=""):
@@ -117,22 +123,25 @@ def plot(s, data: dict) -> None:
                 out(f"    {k:7s} " + "  ".join(f"{x:.6g}" for x in v)
                     + f"   p {p:.2f} ({why})   dt->0 {lim:.6g}   orders "
                     + " ".join(f"{x:.2f}" for x in o))
-        out("  same limit? (dt->0 of logit vs cloglog; else the finest dt)")
-        for k in OBS:
-            lc, _, wc = limit(V["poisson_cloglog"][k], V["poisson_cloglog"]["atol"][k])
-            ll, _, wl = limit(V["poisson_logit"][k], V["poisson_logit"]["atol"][k])
-            fc, fl = V["poisson_cloglog"][k][-1], V["poisson_logit"][k][-1]
-            if wc == wl == "zero":
-                out(f"    {k:7s} both zero (below {ZERO:g} nats per spike)")
-            elif wc in ("ok", "converged") and wl in ("ok", "converged"):
-                out(f"    {k:7s} rel diff of limits {(ll - lc) / lc:+.2e}")
-            elif fc == fc:
-                out(f"    {k:7s} rel diff at dt={DTS[-1]:g} {(fl - fc) / fc:+.2e}  "
-                    f"(cloglog {wc}, logit {wl})")
+        # one continuous-time model under every kernel: each against the first
+        h0 = HAZARDS[0]
+        for h in HAZARDS[1:]:
+            out(f"  same limit? (dt->0 of {h} vs {h0}; else the finest dt)")
+            for k in OBS:
+                lc, _, wc = limit(V[h0][k], V[h0]["atol"][k])
+                ll, _, wl = limit(V[h][k], V[h]["atol"][k])
+                fc, fl = V[h0][k][-1], V[h][k][-1]
+                if wc == wl == "zero":
+                    out(f"    {k:7s} both zero (below {ZERO:g} nats per spike)")
+                elif wc in ("ok", "converged") and wl in ("ok", "converged"):
+                    out(f"    {k:7s} rel diff of limits {(ll - lc) / lc:+.2e}")
+                elif fc == fc:
+                    out(f"    {k:7s} rel diff at dt={DTS[-1]:g} {(fl - fc) / fc:+.2e}  "
+                        f"({h0} {wc}, {h} {wl})")
 
         for j, (k, lab) in enumerate(OBS.items()):
             ax = axs[i, j]
-            for hazard, c in zip(HAZARDS, ("C0", "C1")):
+            for c, hazard in zip((f"C{n}" for n in range(len(HAZARDS))), HAZARDS):
                 ax.plot(DTS, V[hazard][k], "o-", color=c, label=hazard)
                 lim = limit(V[hazard][k], V[hazard]["atol"][k])[0]
                 if lim == lim:
@@ -145,20 +154,21 @@ def plot(s, data: dict) -> None:
                 ax.set_xlabel("dt (ms)")
         axs[i, 0].set_ylabel(name)
     axs[0, 0].legend(fontsize=8)
-    fig.suptitle(f"{s.system} mean field: dt convergence of both kernels (★ = Richardson limit; "
+    fig.suptitle(f"{s.system} mean field: dt convergence of each kernel (★ = Richardson limit; "
                  f"{s.ic} start, T_equi {s.t_equi:g} ms, T_meas {s.t_meas:g} ms, whole cycles)",
                  fontsize=10)
     fig.tight_layout()
-    fig.savefig(fig_dir / "dt_convergence.png", dpi=120)
-    plt.close(fig)
 
-    (fig_dir / "tables.txt").write_text(
+    io.save_figs({"dt_convergence": fig}, __file__, s.system, dpi=120)
+    (io.fig_dir(__file__, s.system) / "tables.txt").write_text(
         f"dt_convergence.py; mean field only; {tuple(HAZARDS)}; {s.ic} start; dt {tuple(DTS)}; "
         f"T_equi {s.t_equi:g} ms, T_meas {s.t_meas:g} ms; averages over whole cycles "
         f"(analysis.cycle_window on r); orders and Richardson from analysis.observed_order / "
         f"richardson on the finest three steps with p in {P_RANGE}; converged below a relative spread of {RTOL:g}, "
         f"sigma zero below {ZERO:g} nats per spike\n\n" + "\n".join(lines) + "\n")
+    if show:
+        plt.show()
 
 
 if __name__ == "__main__":
-    cli.main(__file__, DEFAULTS, units=units, compute=compute, plot=plot)
+    cli.main(__file__, DEFAULTS, units=units, compute=compute, plot=plot, options=options)

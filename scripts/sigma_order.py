@@ -1,8 +1,8 @@
 """ Convergence order of the mean field's sigma in dt, on the oscillating points of one system
 (rdme.setups): per population and, for E-I, the aggregate, sigma, r_mean, r_max and the period
-at dt = 0.2, 0.1, 0.05, the observed orders and the Richardson values of sigma; the per-halving
-increments of H_fwd and H_rev against r_mean ln 2, and from them a resolved / unresolved
-verdict per point; and the phase profile of the per-step sigma. 
+at halving dt (by default 0.2, 0.1, 0.05), the observed orders and the Richardson values of
+sigma; the per-halving increments of H_fwd and H_rev against r_mean ln 2, and from them a
+resolved / unresolved verdict per point; and the phase profile of the per-step sigma. 
 
     uv run scripts/sigma_order.py run --system E1
     uv run scripts/sigma_order.py plot --system E1
@@ -10,14 +10,13 @@ verdict per point; and the phase profile of the per-step sigma.
 (rdme.runs.cli: `list` for the names, `-h` per subcommand for the options.) """
 
 import math
-from pathlib import Path
 
 import matplotlib.pyplot as plt
 import torch
 
 import rdme.analysis as an
 import rdme.equations as eq
-from rdme.runs import cli
+from rdme.runs import cli, io
 from rdme.setups import SYSTEMS as SETUPS
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
@@ -48,10 +47,18 @@ REM_TOL = 0.05              # H_rev remainder above this fraction of r_mean ln 2
                             # 5 % for the presets (2026-11-19); likely lowered for the paper
 
 KEYS = ("m", "sigma", "H_fwd", "H_rev", "m_tot", "sigma_tot", "H_fwd_tot", "H_rev_tot")
+show = False   # open the figures at the end; they are saved either way
+
+
+def options(p):
+    p.add_argument("--dts", type=float, nargs="+", default=DEFAULTS["dts"],
+                   help="ms, halving, at least three; each must divide t_abs")
 
 
 def units(s) -> list[tuple]:
     """ One run per (point, dt). """
+    if len(s.dts) < 3:
+        raise SystemExit(f"--dts: at least three steps for an observed order, not {s.dts}")
     return [(name, dt) for name in s.preset for dt in s.dts]
 
 
@@ -65,8 +72,7 @@ def compute(s, u: tuple) -> dict:
     mf = setup.mf(**p, ic=s.ic, age_max=s.age_max, tol=s.tol, device=s.device)
     mf.trajectory(T=eq.n_steps(s.t_equi, dt, name="t_equi"), pb=False)
     tr = mf.entropy_trajectory(T=eq.n_steps(s.t_meas, dt, name="t_meas"), pb=False)
-    return {"run": [{"params": p, "Q": mf.Q, "t_equi": s.t_equi, "t_meas": s.t_meas,
-                     "mf_traj2": {k: tr[k].cpu() for k in KEYS}}]}
+    return {"run": [{"params": p, "Q": mf.Q, "traj": {k: tr[k].cpu() for k in KEYS}}]}
 
 
 # ── Analysis & Plot ───────────────────────────────────────────────────────────
@@ -77,16 +83,17 @@ def series(tr: dict, pop: str, key: str, dt: float, pops: tuple) -> torch.Tensor
     return x.double() / dt * 1e3
 
 
-def plot(cfg, data: dict) -> None:
-    SYSTEM, SETUP, DTS = cfg.system, SETUPS[cfg.system], cfg.dts
-    hazard, IC, T_EQUI, T_MEAS = cfg.hazard, cfg.ic, cfg.t_equi, cfg.t_meas
-    POINTS = {n: SETUP.point(n) for n in cfg.preset}
+def plot(s, data: dict) -> None:
+    SYSTEM, SETUP, DTS = s.system, SETUPS[s.system], s.dts
+    hazard, IC, T_EQUI, T_MEAS = s.hazard, s.ic, s.t_equi, s.t_meas
+    POINTS = {n: SETUP.point(n) for n in s.preset}
     POPS = SETUP.pops + (("tot",) if len(SETUP.pops) > 1 else ())
-    FIG = Path(__file__).parent / "figures" / Path(__file__).stem / SYSTEM
-    runs = dict(zip(units(cfg), data["run"]))
+    runs = dict(zip(units(s), data["run"]))
     series_ = lambda tr, pop, key, dt: series(tr, pop, key, dt, POPS)
-
-    FIG.mkdir(parents=True, exist_ok=True)
+    # a sequence at the steps DTS, and its successive differences
+    at = lambda v: "  ".join(f"dt={dt:g} {x:.6g}" for dt, x in zip(DTS, v))
+    diffs = lambda v: ", ".join(f"{a - b:+.4g}" for a, b in zip(v, v[1:]))
+    figs = {}
     lines = []
     P0 = POPS[0]    # the population whose cycles set the window and the phase
 
@@ -97,18 +104,18 @@ def plot(cfg, data: dict) -> None:
     for name in POINTS:
         R = {}
         for dt in DTS:
-            tr = runs[(name, dt)]["mf_traj2"]
+            tr = runs[(name, dt)]["traj"]
             # whole cycles of r_E, one window for every population
             a, b, n = an.cycle_window(series_(tr, P0, "m", dt))
             R[dt] = {"n": n, "ratio": an.cycle_amplitude_ratio(series_(tr, P0, "m", dt)),
                      "per": (b - a) * dt / n if n else float("nan")}
             for p in POPS:
-                r, s = series_(tr, p, "m", dt), series_(tr, p, "sigma", dt)
+                r, sg = series_(tr, p, "m", dt), series_(tr, p, "sigma", dt)
                 hf, hr = series_(tr, p, "H_fwd", dt), series_(tr, p, "H_rev", dt)
-                R[dt][p] = dict(r=r, s=s, rbar=r[a:b].mean().item(), rmax=r[a:b].max().item(),
-                                sig=s[a:b].mean().item(), Hf=hf[a:b].mean().item(),
+                R[dt][p] = dict(r=r, s=sg, rbar=r[a:b].mean().item(), rmax=r[a:b].max().item(),
+                                sig=sg[a:b].mean().item(), Hf=hf[a:b].mean().item(),
                                 Hr=hr[a:b].mean().item(),
-                                chk=(hr[a:b] - hf[a:b] - s[a:b]).abs().max().item())
+                                chk=(hr[a:b] - hf[a:b] - sg[a:b]).abs().max().item())
 
         pr = [R[dt]["per"] for dt in DTS]
         p_per, why_per = an.observed_order(pr, P_RANGE)
@@ -116,8 +123,7 @@ def plot(cfg, data: dict) -> None:
             f"amp ratio {[round(R[dt]['ratio'], 4) for dt in DTS]}  "
             f"max|H_rev - H_fwd - sigma| "
             f"{max(R[dt][p]['chk'] for dt in DTS for p in POPS):.2e} nats/s")
-        out(f"  period (ms)  dt=0.2 {pr[0]:.6g}  0.1 {pr[1]:.6g}  0.05 {pr[2]:.6g}   "
-            f"p = {p_per:.3f} {why_per}  (diffs {pr[0] - pr[1]:+.4g}, {pr[1] - pr[2]:+.4g})")
+        out(f"  period (ms)  {at(pr)}   p = {p_per:.3f} {why_per}  (diffs {diffs(pr)})")
         unresolved = [f"period order {why_per}"] if why_per else []
         for p in POPS:
             out(f"  [{p}]")
@@ -125,29 +131,29 @@ def plot(cfg, data: dict) -> None:
                              ("r_max (Hz)", "rmax")):
                 v = [R[dt][p][key] for dt in DTS]
                 o, why = an.observed_order(v, P_RANGE)
-                out(f"    {lab:<15} dt=0.2 {v[0]:.6g}  0.1 {v[1]:.6g}  0.05 {v[2]:.6g}   "
-                    f"p = {o:.3f} {why}  (diffs {v[0] - v[1]:+.4g}, {v[1] - v[2]:+.4g})")
+                out(f"    {lab:<15} {at(v)}   p = {o:.3f} {why}  (diffs {diffs(v)})")
             sig = [R[dt][p]["sig"] for dt in DTS]
             o, why = an.observed_order(sig, P_RANGE)
             if why:
                 out(f"    Richardson: not asymptotic ({why})")
             else:
                 ext = {q: an.richardson(sig, p=q, p_range=P_RANGE)[0] for q in (o, 1, 2)}
-                out(f"    Richardson sigma (0.1, 0.05): observed p {ext[o]:.6g}   "
+                out(f"    Richardson sigma ({DTS[-2]:g}, {DTS[-1]:g}): observed p {ext[o]:.6g}   "
                     f"p=1 {ext[1]:.6g}   p=2 {ext[2]:.6g}")
             # the divergent part of the path entropies: r_mean ln 2 per halving
             rem = []
-            for c, f in ((0.2, 0.1), (0.1, 0.05)):
+            for c, f in zip(DTS, DTS[1:]):
                 rl = R[f][p]["rbar"] * math.log(2)
                 dHf = R[f][p]["Hf"] - R[c][p]["Hf"]
                 dHr = R[f][p]["Hr"] - R[c][p]["Hr"]
                 rem.append(dHr - rl)
                 out(f"    H {c:g}->{f:g}: dH_fwd {dHf:+.5g}  dH_rev {dHr:+.5g}  r_mean ln2 "
                     f"{rl:.5g}  remainders fwd {dHf - rl:+.5g}  rev {dHr - rl:+.5g}")
-            rl = R[0.05][p]["rbar"] * math.log(2)
-            if rem[1] > REM_TOL * rl:
-                unresolved.append(f"{p}: dH_rev - r_mean ln 2 = {rem[1]:+.4g} > {REM_TOL:g} "
-                                  f"r_mean ln 2 (remainders {rem[0]:+.4g}, {rem[1]:+.4g})")
+            rl = R[DTS[-1]][p]["rbar"] * math.log(2)
+            if rem[-1] > REM_TOL * rl:
+                unresolved.append(f"{p}: dH_rev - r_mean ln 2 = {rem[-1]:+.4g} > {REM_TOL:g} "
+                                  f"r_mean ln 2 (remainders "
+                                  f"{', '.join(f'{x:+.4g}' for x in rem)})")
         out(f"  verdict: {'UNRESOLVED (' + '; '.join(unresolved) + ')' if unresolved else 'resolved'}")
 
         # where in the cycle sigma sits, per population; diagnostic only
@@ -171,17 +177,19 @@ def plot(cfg, data: dict) -> None:
                 ax.grid(alpha=0.3)
                 ax.legend(fontsize=8)
             fig.tight_layout()
-            fig.savefig(FIG / f"{name}.png", dpi=120)
-            plt.close(fig)
+            figs[name] = fig
 
-    (FIG / "tables.txt").write_text(
+    io.save_figs(figs, __file__, SYSTEM, dpi=120)
+    (io.fig_dir(__file__, SYSTEM) / "tables.txt").write_text(
         f"sigma_order.py, {SYSTEM}; mean field only; {hazard}; {IC} start; T_equi {T_EQUI:g} ms, "
         f"T_meas {T_MEAS:g} ms; averages over whole cycles of r_{P0} (analysis.cycle_window); "
         f"unresolved if the period's order is outside {P_RANGE} or the sign changes, or if a "
         f"population's H_rev grows faster than r_mean ln 2 by more than {REM_TOL:g} r_mean ln 2 "
         f"at the finer halving (the E1 cycle points have remainders from -4.5 % to +1 %)\n\n"
         + "\n".join(lines) + "\n")
+    if show:
+        plt.show()
 
 
 if __name__ == "__main__":
-    cli.main(__file__, DEFAULTS, units=units, compute=compute, plot=plot)
+    cli.main(__file__, DEFAULTS, units=units, compute=compute, plot=plot, options=options)
