@@ -25,23 +25,21 @@ from rdme.setups import SYSTEMS as SETUPS
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
 
-# per system: the points of rdme.setups to run, the steps (ms, halving; each must divide t_abs)
-# and the run lengths (T_equi, T_meas), ms
+# per system: the points of rdme.setups to run and the steps (ms, halving; each must divide t_abs)
 RUNS = {
     "E1": dict(points=["f3det.J.async", "f3det.J.onset", "f3det.J.cycle"],
-               dts=[2.0, 1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125],
-               t=(5000.0, 3000.0)),
+               dts=[2.0, 1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125]),
     "EI": dict(points=["f5.w_EI.onset", "f5.w_EI.cycle"],
-               dts=[0.2, 0.1, 0.05],
-               t=(1000.0, 2000.0)),
+               dts=[0.2, 0.1, 0.05]),
 }
 DEFAULTS = dict(
     system="E1",                # "E1" | "EI"
     # the system's RUNS unless given
     preset=lambda s: RUNS[s["system"]]["points"],
     dts=lambda s: RUNS[s["system"]]["dts"],
-    t_equi=lambda s: RUNS[s["system"]]["t"][0],
-    t_meas=lambda s: RUNS[s["system"]]["t"][1],
+    t_equi=10000.0,             # ms; f3fast sits on its unstable fixed point until ~5 s from
+                                # the silent start, and reaches its cycle at ~6.5 s (2026-12-11)
+    t_meas=2000.0,              # ms; sigma is averaged over whole cycles
     hazards=["poisson_cloglog", "poisson_logit"],
     ic="silent",
     age_max=25.0,               # ms, only read by the "random" start

@@ -34,11 +34,12 @@ DEFAULTS = dict(
     dt=0.1,                     # ms, solver step; must divide t_abs
     tol=1e-2,                   # truncation tolerance: sets the mean field's Q and the spin
                                 # EPR's lookahead
-    t_equi=10000.0,             # ms: equilibration, then entropy recording; t_meas holds
-    t_meas=2000.0,              # >= 30 periods on the oscillating presets; t_equi long for
-                                # f3fast, whose cycle grows at ~0.005 /ms
+    t_equi=10000.0,             # ms; f3fast sits on its unstable fixed point until ~5 s from
+                                # the silent start, and reaches its cycle at ~6.5 s (2026-12-11)
+    t_meas=5000.0,              # ms; the spin sigma is a plain average: within ~1.3 % of the
+                                # mean field at 5000 ms on f3det.J.cycle, -2.5 % at 2000
     spikes=False,               # keep the spin raster of the recording, for the spin ISI CV;
-                                # int8 (t_meas/dt, N): 400 MB at the defaults
+                                # int8 (t_meas/dt, N): 1 GB at the defaults
     device="cpu",               # faster than cuda for a single system
 )
 # the parameters shown in the title, per system (name: label)

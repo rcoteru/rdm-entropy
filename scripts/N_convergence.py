@@ -31,8 +31,10 @@ DEFAULTS = dict(
     seeds=[0, 1],
     dt=0.1,                     # ms, shared by both models
     tol=1e-2,                   # sets the mean field's Q and the spin EPR's lookahead
-    t_equi=2000.0,              # ms; t_meas long because the spin sigma is a plain average
-    t_meas=5000.0,              # with a partial-period phase error (~5 % at 2500 ms)
+    t_equi=10000.0,             # ms; f3fast sits on its unstable fixed point until ~5 s from
+                                # the silent start, and reaches its cycle at ~6.5 s (2026-12-11)
+    t_meas=5000.0,              # ms; the spin sigma is a plain average: within ~1.3 % of the
+                                # mean field at 5000 ms on f3det.J.cycle, -2.5 % at 2000
     device=None,                # both models; None: the mean field on the CPU, the spins on
                                 # the GPU if there is one
 )

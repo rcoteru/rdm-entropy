@@ -41,8 +41,11 @@ DEFAULTS = dict(
     ic="silent",
     tol=1e-2,                   # age-grid truncation
     dt=0.1,                     # ms
-    t_equi=5000.0,              # ms; a long equilibration, since next to the Hopf point values
-    t_meas=2000.0,              # relax over seconds (stability.resolve_settling)
+    t_equi=10000.0,             # ms; f3fast sits on its unstable fixed point until ~5 s from
+                                # the silent start, and reaches its cycle at ~6.5 s
+                                # (2026-12-11); next to the Hopf values relax slower
+                                # still (stability.resolve_settling)
+    t_meas=2000.0,              # ms; sigma is averaged over whole cycles
     t_show=200.0,               # ms of r_E kept per value, for the image
     tile=512,                   # values per unit; a batch shares one age grid, so a tile
                                 # smaller than the sweep changes the numbers slightly

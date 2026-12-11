@@ -45,8 +45,11 @@ DEFAULTS = dict(
     ic="silent",
     tol=1e-2,                   # age-grid truncation
     dt=0.1,                     # ms
-    t_equi=5000.0,              # ms; a long equilibration, since next to the Hopf line cells
-    t_meas=2000.0,              # relax over seconds (stability.resolve_settling)
+    t_equi=10000.0,             # ms; f3fast sits on its unstable fixed point until ~5 s from
+                                # the silent start, and reaches its cycle at ~6.5 s
+                                # (2026-12-11); next to the Hopf cells relax slower
+                                # still (stability.resolve_settling)
+    t_meas=2000.0,              # ms; sigma is averaged over whole cycles
     tile=512,                   # cells per unit: bounds the host memory of the traces
     device="cuda" if torch.cuda.is_available() else "cpu",
 )
