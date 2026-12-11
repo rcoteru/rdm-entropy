@@ -3,7 +3,8 @@ units, a function that computes one unit and its plot, and calls main():
 
   list    the names the script can select in rdme.setups
   run     this task's share of the units, one part file each; merges once every part exists
-  merge   assembles the parts into the cache file
+  merge   assembles the parts into the cache file and runs the script's post, if any; rerun it
+          after changing post, since run and plot leave an existing cache file as it is
   plot    loads the cache file (merging first if every part exists) and plots
 
 The settings are the script's defaults updated by the options; they pick the cache file (by
@@ -75,7 +76,8 @@ def parser(defaults: dict, options: Callable[[argparse.ArgumentParser], None] | 
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list", help="the names available")
     helps = {"run": "compute this task's share; merge once every part exists",
-             "merge": "assemble the parts into the cache file",
+             "merge": "assemble the parts into the cache file and run post; "
+                      "rerun after changing post",
              "plot": "plot the cache file"}
     for cmd, h in helps.items():
         s = sub.add_parser(cmd, parents=[common], help=h,

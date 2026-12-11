@@ -225,3 +225,4 @@ __marimo__/
 data/*
 */figures
 docs/
+scripts/slurm/GUIDE.md
