@@ -87,10 +87,12 @@ def ready(units: Sequence, path: Callable[[Any], Path], out: Path) -> bool:
     return out.exists() or not missing(units, path)
 
 
-def merge(units: Sequence, path: Callable[[Any], Path], out: Path) -> None:
+def merge(units: Sequence, path: Callable[[Any], Path], out: Path,
+          post: Callable[[dict], dict] | None = None) -> None:
     """ Concatenate the parts, in unit order, into `out`: per key of their data, tensors along
-    the first axis and lists end to end. Raises MissingParts if any part is missing, and a
-    ValueError if the parts' settings differ. Idempotent. """
+    the first axis and lists end to end, then post(data) if given, for what needs every unit.
+    Raises MissingParts if any part is missing, and a ValueError if the parts' settings
+    differ. Idempotent. """
     gone = missing(units, path)
     if gone:
         raise MissingParts(out, gone, len(units))
@@ -107,6 +109,8 @@ def merge(units: Sequence, path: Callable[[Any], Path], out: Path) -> None:
             data[k] = [x for p in v for x in p]
         else:
             raise TypeError(f"cannot concatenate {k!r} of type {type(v[0]).__name__}")
+    if post is not None:
+        data = post(data)
     # a temporary of its own, not save_atomic's: two tasks that finish together both merge
     out.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=out.parent, prefix=out.name, suffix=".tmp")

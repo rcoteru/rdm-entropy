@@ -4,14 +4,16 @@ through Schwalger 2017 Fig. 5.
 Mean field only, at one dt: exploration, not converged numbers.
 
 Per cell: the aggregate entropy production and rate, averaged over whole cycles of r_E, the
-peak r_E, and the attractor class; and, without simulating, whether the cell has a stable fixed
-point (stability.scan_cut), whose boundary is the Hopf line (a saddle-node where the fixed-point
-count changes instead). The 1-D cuts of sweep.py are drawn on the maps.
+peak r_E, and the attractor class; and, from fixed_points.py (run it first, at the same dt,
+hazard and n_grid), whether the cell has a stable fixed point, whose boundary is the Hopf line
+(a saddle-node where the fixed-point count changes instead). The 1-D cuts of sweep.py are drawn
+on the maps.
 
 Cells next to the Hopf line relax too slowly to reach their attractor within the run (their
 growth rate goes to zero there): they are classed by stability.resolve_settling, and hatched on
 the sigma and rate panels, whose numbers there are averages over a transient.
 
+    uv run scripts/fixed_points.py run --cut f3det.E.J --n-grid 41
     uv run scripts/phase_map.py run --map f3det.E.J --n-grid 41
     uv run scripts/phase_map.py plot --map f3det.E.J --n-grid 41
 
@@ -33,6 +35,8 @@ from rdme.runs import chunks, cli
 from rdme.runs import figs as rf
 from rdme.setups import SYSTEMS as SETUPS
 
+import fixed_points
+
 # ── Defaults ──────────────────────────────────────────────────────────────────
 
 # The systems, their points, sweeps and maps are rdme.setups. A map moves two coordinates
@@ -48,7 +52,6 @@ DEFAULTS = dict(
     t_equi=5000.0,              # ms; a long equilibration, since next to the Hopf line cells
     t_meas=2000.0,              # relax over seconds (stability.resolve_settling)
     tile=512,                   # cells per unit: bounds the host memory of the traces
-    fp_tile=256,                # cells per scan_cut: bounds the GPU memory of the power iteration
     device="cuda" if torch.cuda.is_available() else "cpu",
 )
 SIG_CAP = 1e5       # nats / s, top of the sigma colour scale; the largest cells reach
@@ -74,23 +77,12 @@ def plane(s) -> SimpleNamespace:
     return SimpleNamespace(
         setup=setup, mp=mp, xk=xk, yk=yk, xa=xa, ya=ya,
         xs=torch.linspace(xa.lo, xa.hi, s.n_grid), ys=torch.linspace(ya.lo, ya.hi, s.n_grid),
-        fixed={k: v for k, v in setup.coords(mp.at, mp.chart).items() if k not in (xk, yk)},
         plane=on,
         # the points in the plane and inside the map, name: (x, y); the sweeps lying in it
         presets={n: (c[xk], c[yk]) for n, c in on.items()
                  if xa.lo <= c[xk] <= xa.hi and ya.lo <= c[yk] <= ya.hi},
         sweeps={n: sw for n, sw in setup.sweeps.items()
                 if sw.chart is mp.chart and sw.axis in (xk, yk) and sw.at in on})
-
-
-def batch(s, g, idx: torch.Tensor, device: str, **kw):
-    """ The map's model at the cells idx (flat indices, y-major: cell k is (x[k % nx],
-    y[k // nx])). """
-    Y, X = torch.meshgrid(g.ys, g.xs, indexing="ij")
-    i = idx.long().cpu()
-    return g.setup.batch(**g.setup.params(dict(g.fixed, **{g.xk: X.flatten()[i],
-                                                           g.yk: Y.flatten()[i]}), g.mp.chart),
-                         dt=s.dt, hazard=s.hazard, device=device, **kw)
 
 
 def units(s) -> list[range]:
@@ -100,10 +92,10 @@ def units(s) -> list[range]:
 # ── Simulation ────────────────────────────────────────────────────────────────
 
 def compute(s, cells: range) -> dict:
-    """ One tile: the run of each cell, and its fixed points (fp_tile at a time). """
-    g = plane(s)
-    M = len(g.setup.pops)
-    mf = batch(s, g, torch.arange(cells.start, cells.stop), s.device, ic=s.ic, tol=s.tol)
+    """ One tile: the run of each cell. """
+    M = len(SETUPS[s.system].pops)
+    mf = fixed_points.build(s.system, s.map, s.n_grid, torch.arange(cells.start, cells.stop),
+                            s.dt, s.hazard, s.device, ic=s.ic, tol=s.tol)
     mf.trajectory(T=eq.n_steps(s.t_equi, s.dt, name="t_equi"), pb=False)
     tr = mf.entropy_trajectory(T=eq.n_steps(s.t_meas, s.dt, name="t_meas"), pb=False)
     hz = lambda v, v_tot: (torch.cat([v, v_tot[..., None]], -1) if M > 1 else v) / s.dt * 1e3
@@ -111,17 +103,6 @@ def compute(s, cells: range) -> dict:
     out = an.cycle_summary(r, sg, s.dt)
     out["attractor"] = stab.classify_attractor(r[..., :M])
     print(f"  cells {cells.start}..{cells.stop - 1}: Q = {mf.Q}", flush=True)
-    del tr, r, sg
-
-    scan = []
-    for sub in chunks.tiles(len(cells), s.fp_tile):
-        idx = torch.arange(cells.start + sub.start, cells.start + sub.stop, dtype=torch.float64)
-        scan += stab.scan_cut(lambda v, device: batch(s, g, v, device), idx.tolist(),
-                              device=s.device)
-    out["n_fp"] = torch.tensor([len(x["m"]) for x in scan])
-    out["stable"] = torch.tensor([bool((x["mu"] < 0).any()) for x in scan])
-    out["mu_max"] = torch.tensor([float(x["mu"].max()) if len(x["mu"]) else float("nan")
-                                  for x in scan])
     return out
 
 
@@ -139,8 +120,11 @@ def plot(s, d: dict) -> None:
     img = lambda v: v.reshape(shape).numpy()
     ext = (xs[0] - (xs[1] - xs[0]) / 2, xs[-1] + (xs[1] - xs[0]) / 2,
            ys[0] - (ys[1] - ys[0]) / 2, ys[-1] + (ys[1] - ys[0]) / 2)
-    stable, n_fp = img(d["stable"].double()), img(d["n_fp"].double())
-    classes = stab.resolve_settling(d["attractor"], d["stable"], d["amp_ratio"])
+    scan = fixed_points.load(s.system, s.map, s.dt, s.hazard, s.n_grid)["scan"]
+    has_stable = torch.tensor([bool((x["mu"] < 0).any()) for x in scan])
+    stable = img(has_stable.double())
+    n_fp = img(torch.tensor([len(x["m"]) for x in scan], dtype=torch.float64))
+    classes = stab.resolve_settling(d["attractor"], has_stable, d["amp_ratio"])
     dx, dy = xs[1] - xs[0], ys[1] - ys[0]
     transient = [(xs[k % len(xs)], ys[k // len(xs)])
                  for k, a in enumerate(d["attractor"]) if a == "settling"]

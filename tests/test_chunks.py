@@ -79,6 +79,15 @@ def test_merge_order_and_settings(tmp_path):
     assert not list(tmp_path.glob("*.tmp"))
 
 
+def test_merge_post_sees_every_unit(tmp_path):
+    out, units, path = setup(tmp_path)
+    chunks.run(units, compute([]), path, settings=SETTINGS)
+    chunks.merge(units, path, out, post=lambda d: d | {"total": [float(d["x"].sum())]})
+    m = torch.load(out, weights_only=False)
+    assert m["data"]["total"] == [float(sum(range(N)))]
+    assert m["settings"] == SETTINGS
+
+
 def test_missing_part(tmp_path):
     out, units, path = setup(tmp_path)
     chunks.run(units[:2] + units[3:], compute([]), path)

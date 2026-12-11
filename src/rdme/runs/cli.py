@@ -40,7 +40,7 @@ SHARED = {
 }
 # what a script selects from rdme.setups, and where: the names of a system
 SELECT = {"map": lambda s: list(s.maps), "sweep": lambda s: list(s.sweeps),
-          "preset": lambda s: s.names()}
+          "cut": lambda s: [*s.sweeps, *s.maps], "preset": lambda s: s.names()}
 RUNTIME = ("task", "ntasks", "device")
 
 
@@ -57,7 +57,7 @@ def parser(defaults: dict, options: Callable[[argparse.ArgumentParser], None] | 
     common = argparse.ArgumentParser(add_help=False)
     if "system" in d:
         common.add_argument("--system", choices=list(SYSTEMS), default=d["system"])
-    for k in ("map", "sweep"):
+    for k in ("map", "sweep", "cut"):
         if k in d:
             common.add_argument(f"--{k}", default=d[k], help="a name from `list`")
     if "preset" in d:
@@ -117,9 +117,9 @@ def settings(s: SimpleNamespace) -> dict:
 
 
 def cache_file(file: str | Path, s: SimpleNamespace) -> Path:
-    """ <cache root>/<script>_<system>[-<map or sweep>]_<hash of the settings>.pt, the cache
-    root being RDME_CACHE or the repository's cache/. """
-    tag = "-".join(getattr(s, k) for k in ("system", "map", "sweep") if hasattr(s, k))
+    """ <cache root>/<script>_<system>[-<map, sweep or cut>]_<hash of the settings>.pt, the
+    cache root being RDME_CACHE or the repository's cache/. """
+    tag = "-".join(getattr(s, k) for k in ("system", "map", "sweep", "cut") if hasattr(s, k))
     return io.cache_path(Path(file).stem, settings(s), tag=tag,
                           root=chunks.cache_root(Path(file).resolve().parents[1] / "cache"))
 
@@ -164,10 +164,12 @@ def bench(compute: Callable, s: SimpleNamespace, u) -> None:
 
 
 def main(file: str, defaults: dict, *, units: Callable, compute: Callable, plot: Callable,
-         options: Callable | None = None, argv: list[str] | None = None) -> None:
+         options: Callable | None = None, post: Callable | None = None,
+         argv: list[str] | None = None) -> None:
     """ The script's command line. units(s) lists the units for settings s, compute(s, u)
-    returns one unit's data (a dict of tensors and lists, concatenated across units), and
-    plot(s, data) draws the merged data. """
+    returns one unit's data (a dict of tensors and lists, concatenated across units),
+    post(s, data), if given, finishes the merged data with what needs every unit, and
+    plot(s, data) draws it. """
     p = parser(defaults, options)
     a = p.parse_args(argv)
     if a.cmd == "list":
@@ -180,6 +182,7 @@ def main(file: str, defaults: dict, *, units: Callable, compute: Callable, plot:
     out = cache_file(file, s)
     us = units(s)
     path = lambda u: chunks.part(out, u)
+    merge = lambda: chunks.merge(us, path, out, post and (lambda d: post(s, d)))
 
     if a.cmd == "bench":
         mine = us[s.task::s.ntasks]
@@ -198,16 +201,16 @@ def main(file: str, defaults: dict, *, units: Callable, compute: Callable, plot:
         chunks.run(us, lambda u: compute(s, u), path, s.task, s.ntasks, a.overwrite,
                    settings(s))
         if not chunks.missing(us, path):
-            chunks.merge(us, path, out)
+            merge()
     elif a.cmd == "merge":
         try:
-            chunks.merge(us, path, out)
+            merge()
         except chunks.MissingParts as e:
             sys.exit(str(e))
     elif a.cmd == "plot":
         if not out.exists():
             try:
-                chunks.merge(us, path, out)
+                merge()
             except chunks.MissingParts as e:
                 sys.exit(f"{e}\nNot plotting.")
         plot(s, torch.load(out, weights_only=False)["data"])
