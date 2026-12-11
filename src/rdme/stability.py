@@ -454,7 +454,8 @@ def char_roots(c: dict, s: torch.Tensor, tol: float = 1e-12, maxiter: int = 50,
     return s, ok
 
 
-def leading_root(c: dict, n_starts: int = 32, chunk: int = 1024, tol: float = 1e-12) -> dict:
+def leading_root(c: dict, n_starts: int = 32, chunk: int = 1024, tol: float = 1e-12,
+                 max_lower: int = 4) -> dict:
     """ The leading eigenvalue of ONE system (char_data unbatched): mu (1/ms), omega (rad/ms,
     >= 0; the spectrum is closed under conjugation) and s = (mu + i omega) dt.
 
@@ -464,25 +465,39 @@ def leading_root(c: dict, n_starts: int = 32, chunk: int = 1024, tol: float = 1e
     finds no root above it (from mu_p = 1e-3 /ms, doubling). Every root is then below the line and the leading one is the
     closest, and |f/f'| estimates that distance, so Newton starts from the n_starts points of
     a fine grid on the line where it is smallest. The result is checked by the count: exactly
-    one real root or one pair just below it, else ValueError. """
+    one real root or one pair just below it. When the line is far above the leading root and
+    others crowd behind it, Newton can land on one of those: the line is then bisected down
+    towards the leading root (count_unstable, keeping none above it) and Newton restarted, up
+    to max_lower times; then ValueError. """
     dt, (M, Q) = c["dt"], c["Phi"].shape[-2:]
     mu_p = 1e-3                     # not 0: at a bifurcation a root sits on the unit circle
     while count_unstable(c, mu_p) > 0:
         mu_p *= 2
     th = torch.linspace(0.0, math.pi, 4 * M * Q, dtype=torch.float64)
-    s = torch.complex(torch.full_like(th, mu_p * dt), th).to(c["Phi"].device)
-    dist = torch.cat([(f[0] / f[1]).abs() for f in (char_det(c, s[i:i + chunk])
-                                                    for i in range(0, len(s), chunk))])
-    s, ok = char_roots(c, s[dist.argsort()[:n_starts]], tol=tol)
-    s = s[ok]
-    s = torch.complex(s.real, s.imag.abs())
-    lead = s[s.real.argmax()]
-    mu, omega = float(lead.real) / dt, float(lead.imag) / dt
-    want = 1 if omega * dt < 1e-9 or abs(omega * dt - math.pi) < 1e-9 else 2
-    got = count_unstable(c, mu - 1e-6 * max(1.0, abs(mu)))
-    if got != want:
-        raise ValueError(f"leading_root: {got} roots at or above mu = {mu:.6g}, expected {want}")
-    return dict(mu=mu, omega=omega, s=lead)
+    for _ in range(max_lower + 1):
+        s = torch.complex(torch.full_like(th, mu_p * dt), th).to(c["Phi"].device)
+        dist = torch.cat([(f[0] / f[1]).abs() for f in (char_det(c, s[i:i + chunk])
+                                                        for i in range(0, len(s), chunk))])
+        s, ok = char_roots(c, s[dist.argsort()[:n_starts]], tol=tol)
+        s = s[ok]
+        s = torch.complex(s.real, s.imag.abs())
+        lead = s[s.real.argmax()]
+        mu, omega = float(lead.real) / dt, float(lead.imag) / dt
+        want = 1 if omega * dt < 1e-9 or abs(omega * dt - math.pi) < 1e-9 else 2
+        got = count_unstable(c, mu - 1e-6 * max(1.0, abs(mu)))
+        if got == want:
+            return dict(mu=mu, omega=omega, s=lead)
+        # missed: the leading root lies between mu and the line, which is far above it (a
+        # stable point deep in the left half-plane, the roots crowded behind the leading one).
+        # Bisect the line down towards it, keeping no root above, and start again from there
+        lo = mu
+        for _ in range(4):
+            mid = 0.5 * (lo + mu_p)
+            if count_unstable(c, mid) > 0:
+                lo = mid
+            else:
+                mu_p = mid
+    raise ValueError(f"leading_root: {got} roots at or above mu = {mu:.6g}, expected {want}")
 
 
 def count_unstable(c: dict, mu: float = 0.0, n_theta: int = 4096, chunk: int = 1024,

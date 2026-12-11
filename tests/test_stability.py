@@ -9,7 +9,12 @@ import torch
 
 import rdme.stability as stab
 from conftest import SETTLED
-from rdme.setups import RDMIsingModelPoints, RDMWilsonCowan, RDMWilsonCowanPoints
+from rdme.setups import (
+    SYSTEMS,
+    RDMIsingModelPoints,
+    RDMWilsonCowan,
+    RDMWilsonCowanPoints,
+)
 
 # The Schwalger 2017 Fig. 5 neuron, identical for E and I; dt = 0.2 keeps Q ~ 1000
 FIG5 = dict(beta_E=0.4, beta_I=0.4, theta_E=15.0, theta_I=15.0, tau_m_E=20.0, tau_m_I=20.0,
@@ -83,6 +88,18 @@ def test_leading_root_takes_the_leading_of_crowded_pairs():
     m = stab.scan_cut(build, [1.6], device="cpu")[0]["m"][0]
     o = stab.leading_root(stab.char_data(stab._single(build, 1.6), m))
     assert o["mu"] > 0 and 160.0 < o["omega"] / (2 * math.pi) * 1e3 < 180.0
+
+
+def test_leading_root_far_below_the_line():
+    """ E1 f3 (J = 0, beta = 0.5): a stable fixed point whose leading pair sits near
+    mu = -0.04 /ms, ~0.04 below the first line, with dozens of roots just behind it. Newton
+    from the line missed it by three pairs (2026-12-11). """
+    E1 = SYSTEMS["E1"]
+    mf = E1.mf(**E1.point("f3"), dt=0.1, hazard="poisson_cloglog")
+    c = stab.char_data(mf, mf.fixed_points()[0])
+    o = stab.leading_root(c)
+    assert -0.05 < o["mu"] < -0.03
+    assert stab.count_unstable(c, o["mu"] + 1e-6) == 0
 
 
 def test_characteristic_roots_are_the_dense_eigenvalues(settled):
