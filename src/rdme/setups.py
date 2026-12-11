@@ -440,9 +440,10 @@ E1 = System(
         # and a start 0.1 % off the fixed point reach the same cycle, its amplitude growing
         # from zero); and 347.83 (32.1 Hz; 336.52/347.83/354.21, dt-sensitive), unstable
         # below, subcritical (the cycle coexists with the stable fixed point up to J ~353). Weakly unstable in between, mu <= 0.011 /ms. The onset and cycle marks pass
-        # the dt rule of sigma_order.py at dt 0.2/0.1/0.05 (period order in [0.5, 3], H_rev
-        # remainder within 5 % of r_mean ln 2); sigma is first order in dt (p 0.96, 0.97) and
-        # moves ~4 % from dt = 0.1 to 0.05 (2026-12-09). dt_convergence.py to dt = 1/32: the
+        # the dt rule (then sigma_order.py, now dt_convergence.py) at dt 0.2/0.1/0.05 (period
+        # order in [0.5, 3], H_rev remainder within 5 % of r_mean ln 2); sigma is first order
+        # in dt (p 0.96, 0.97) and moves ~4 % from dt = 0.1 to 0.05 (2026-12-09).
+        # dt_convergence.py to dt = 1/32: the
         # cycle's sigma limit 15.70 (cloglog) / 15.84 (logit, not yet first order), r, r_max
         # and period limits agree to < 1e-3. N_convergence.py at dt = 0.1: async converges as
         # 1/N; at the cycle the spins sit +0.34 % in r and +0.55 % in sigma above the mean

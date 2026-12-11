@@ -1,12 +1,18 @@
-""" dt convergence of the mean field on the E1 operating points, for both route-B kernels:
-sigma, r_mean, r_max and the period at dt = 2 ... 1/32; the observed orders, the
-Richardson limit, and whether poisson_logit and poisson_cloglog reach the same limit (they are
-one continuous-time model under two discretization maps, so they must).
+""" dt convergence of the mean field on the points of one system (rdme.setups), for every kernel
+given: per population and, for E-I, the aggregate, sigma, r_mean and r_max, and the period of
+r_E, at halving dt; the observed orders and the Richardson limits, read off the finest three
+steps; whether the kernels reach the same limit (they are one continuous-time model under
+different discretization maps, so they must); and per kernel and point a resolved / unresolved
+verdict, from the period's order and from the per-halving increment of H_rev against
+r_mean ln 2, the divergent part of the path entropies. Figures: the dt sequences of the
+aggregate, and on oscillating points the phase profile of the per-step sigma at each dt.
 
-    uv run scripts/dt_convergence.py run
-    uv run scripts/dt_convergence.py plot
+    uv run scripts/dt_convergence.py run --system E1
+    uv run scripts/dt_convergence.py plot --system E1
 
 (rdme.runs.cli: `list` for the names, `-h` per subcommand for the options.) """
+
+import math
 
 import matplotlib.pyplot as plt
 import torch
@@ -18,31 +24,47 @@ from rdme.setups import SYSTEMS as SETUPS
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
 
+# per system: the points of rdme.setups to run, the steps (ms, halving; each must divide t_abs)
+# and the run lengths (T_equi, T_meas), ms
+RUNS = {
+    "E1": dict(points=["f3det.J.async", "f3det.J.onset", "f3det.J.cycle"],
+               dts=[2.0, 1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125],
+               t=(5000.0, 3000.0)),
+    "EI": dict(points=["f5.w_EI.onset", "f5.w_EI.cycle"],
+               dts=[0.2, 0.1, 0.05],
+               t=(1000.0, 2000.0)),
+}
 DEFAULTS = dict(
-    system="E1",
-    preset=["f3det.J.async", "f3det.J.cycle"],   # a fixed point and a cycle
+    system="E1",                # "E1" | "EI"
+    # the system's RUNS unless given
+    preset=lambda s: RUNS[s["system"]]["points"],
+    dts=lambda s: RUNS[s["system"]]["dts"],
+    t_equi=lambda s: RUNS[s["system"]]["t"][0],
+    t_meas=lambda s: RUNS[s["system"]]["t"][1],
     hazards=["poisson_cloglog", "poisson_logit"],
     ic="silent",
     age_max=25.0,               # ms, only read by the "random" start
-    dts=[2.0, 1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125],  # ms, halving; each must divide t_abs
     tol=1e-2,
-    t_equi=5000.0,              # ms, as sigma_order.py runs E1
-    t_meas=3000.0,
     device="cpu",
 )
 P_RANGE = (0.5, 3.0)        # an observed order outside this is "out of range"
 RTOL    = 1e-5              # a sequence whose spread is below this, relative, is converged
 ZERO    = 1e-6              # sigma below this many nats per spike (sigma / r_mean) is zero
+REM_TOL = 0.05              # H_rev remainder above this fraction of r_mean ln 2 is unresolved.
+                            # 5 % for the presets (2026-11-19); likely lowered for the paper
+AMP_TOL = 0.05              # amplitude ratio this far from 1: still settling
+N_BINS  = 400               # phase bins of the profiles
 
-KEYS = ("m_tot", "sigma_tot")
+KEYS = ("m", "sigma", "H_fwd", "H_rev", "m_tot", "sigma_tot", "H_fwd_tot", "H_rev_tot")
 OBS  = {"sigma": "σ (nats / neuron / s)", "r_mean": "mean r (Hz)", "r_max": "max r (Hz)",
         "period": "period (ms)"}
 show = False   # open the figures at the end; they are saved either way
 
 
 def options(p):
-    p.add_argument("--dts", type=float, nargs="+", default=DEFAULTS["dts"],
-                   help="ms, halving, at least three; each must divide t_abs")
+    p.add_argument("--dts", type=float, nargs="+",
+                   help="ms, halving, at least three; each must divide t_abs (default: the "
+                        "system's)")
     p.add_argument("--hazards", nargs="+", default=DEFAULTS["hazards"],
                    choices=cli.SHARED["hazard"]["choices"])
 
@@ -69,81 +91,165 @@ def compute(s, u: tuple) -> dict:
 
 # ── Analysis & Plot ───────────────────────────────────────────────────────────
 
+def series(tr: dict, pop: str, key: str, dt: float, pops: tuple) -> torch.Tensor:
+    """ A per-step trace of one population (or the aggregate), per unit time (1/s). """
+    x = tr[key + "_tot"] if pop == "tot" else tr[key][:, pops.index(pop)]
+    return x.double() / dt * 1e3
+
+
+def measure(tr: dict, dt: float, pops: tuple) -> dict:
+    """ One run over whole cycles of r of pops[0] (one window for every population): its
+    state, cycles, amplitude ratio and period, and per population the traces of r and sigma
+    and the averages of sigma, r, H_fwd and H_rev, with max |H_rev - H_fwd - sigma|. """
+    r0 = series(tr, pops[0], "m", dt, pops)
+    a, b, n = an.cycle_window(r0)
+    ratio = an.cycle_amplitude_ratio(r0)
+    o = dict(n=n, ratio=ratio, period=(b - a) * dt / n if n else float("nan"),
+             state="settled" if n == 0 else "cycle" if abs(ratio - 1) <= AMP_TOL
+             else "settling")
+    for p in pops:
+        r, sg = series(tr, p, "m", dt, pops), series(tr, p, "sigma", dt, pops)
+        hf, hr = series(tr, p, "H_fwd", dt, pops), series(tr, p, "H_rev", dt, pops)
+        o[p] = dict(r=r, s=sg, sigma=sg[a:b].mean().item(), r_mean=r[a:b].mean().item(),
+                    r_max=r[a:b].max().item(), Hf=hf[a:b].mean().item(),
+                    Hr=hr[a:b].mean().item(),
+                    chk=(hr[a:b] - hf[a:b] - sg[a:b]).abs().max().item())
+    return o
+
+
+def limit(v, atol=0.0):
+    """ (Richardson limit, observed order, verdict) of a sequence at halving dt, read off its
+    finest three steps: the coarse ones show the pre-asymptotic approach, which is printed (see
+    orders) but does not decide the verdict. "zero" when every value is within atol of 0,
+    "converged" when the spread is below RTOL relative -- there the differences are rounding
+    and the observed order means nothing. """
+    v = v[-3:]
+    if any(x != x for x in v):                 # nan: no period on a settled state
+        return float("nan"), float("nan"), "n/a"
+    if max(abs(x) for x in v) <= atol:
+        return 0.0, float("nan"), "zero"
+    if max(v) - min(v) <= RTOL * abs(v[-1]):
+        return v[-1], float("nan"), "converged"
+    p, why = an.observed_order(v, P_RANGE)
+    lim = float("nan") if why else an.richardson(v, p_range=P_RANGE)[0]
+    return lim, p, why or "ok"
+
+
+def profile(R: dict, name: str, hazard: str, dts, pops: tuple, p0: str):
+    """ sigma and r of each population against the phase of r_p0, one line per dt. """
+    ph = (torch.arange(N_BINS) + 0.5) / N_BINS
+    fig, axs = plt.subplots(2, len(pops), sharex=True, squeeze=False,
+                            figsize=(6 * len(pops), 7))
+    for j, p in enumerate(pops):
+        for dt in dts:
+            r0 = R[dt][p0]["r"]
+            axs[0, j].plot(ph, an.phase_profile(R[dt][p]["s"], r0, N_BINS),
+                           label=f"dt = {dt:g} ms")
+            axs[1, j].plot(ph, an.phase_profile(R[dt][p]["r"], r0, N_BINS),
+                           label=f"dt = {dt:g} ms")
+        axs[0, j].set_title(f"{name}, {hazard}, {p}: per-step σ against the phase of r_{p0} "
+                            f"({N_BINS} bins; diagnostic only)", fontsize=8)
+        axs[0, j].set_ylabel("σ per unit time (nats / neuron / s)")
+        axs[1, j].set_ylabel(f"r_{p} (Hz)")
+        axs[1, j].set_xlabel(f"phase (0 = upward crossing of mean r_{p0})")
+    for ax in axs.flat:
+        ax.grid(alpha=0.3)
+        ax.legend(fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
 def plot(s, data: dict) -> None:
-    POINTS = {n: SETUPS[s.system].point(n) for n in s.preset}
+    SETUP = SETUPS[s.system]
+    POINTS = {n: SETUP.point(n) for n in s.preset}
     HAZARDS, DTS = s.hazards, s.dts
+    POPS = SETUP.pops + (("tot",) if len(SETUP.pops) > 1 else ())
+    P0, AGG = POPS[0], POPS[-1]   # P0's cycles set the window and the phase; AGG is drawn
     runs = dict(zip(units(s), data["run"]))
-    lines = []
+    figs, lines = {}, []
 
     def out(x=""):
         print(x)
         lines.append(x)
 
-    def limit(v, atol=0.0):
-        """ (Richardson limit, observed order, verdict) of a sequence at halving dt, read off
-        its finest three steps: the coarse ones show the pre-asymptotic approach, which is
-        printed (see orders) but does not decide the verdict. "zero" when
-        every value is within atol of 0, "converged" when the spread is below RTOL relative --
-        there the differences are rounding and the observed order means nothing. """
-        v = v[-3:]
-        if any(x != x for x in v):                 # nan: no period on a settled state
-            return float("nan"), float("nan"), "n/a"
-        if max(abs(x) for x in v) <= atol:
-            return 0.0, float("nan"), "zero"
-        if max(v) - min(v) <= RTOL * abs(v[-1]):
-            return v[-1], float("nan"), "converged"
-        p, why = an.observed_order(v, P_RANGE)
-        lim = float("nan") if why else an.richardson(v, p_range=P_RANGE)[0]
-        return lim, p, why or "ok"
+    def row(label, v, atol=0.0, extra=""):
+        lim, p, why = limit(v, atol)
+        o = an.orders(torch.tensor(v, dtype=torch.float64)).tolist()
+        out(f"    {label:<7} " + "  ".join(f"{x:.6g}" for x in v)
+            + f"   p {p:.2f} ({why})   dt->0 {lim:.6g}{extra}   orders "
+            + " ".join(f"{x:.2f}" for x in o))
 
     fig, axs = plt.subplots(len(POINTS), len(OBS), figsize=(4 * len(OBS), 2.6 * len(POINTS)),
                             squeeze=False)
     for i, name in enumerate(POINTS):
-        out(f"=== {name}")
-        V = {}
+        out(f"=== {name}   dt {' '.join(f'{dt:g}' for dt in DTS)}")
+        V = {}          # hazard: population: observable: values at DTS
         for hazard in HAZARDS:
-            V[hazard] = {k: [] for k in OBS}
-            states = []
-            for dt in DTS:
-                d = runs[(name, hazard, dt)]
-                tr = {k: v.double() for k, v in d["traj"].items()}
-                res = an.rate_and_epr(tr, dt, POINTS[name]["t_abs"], cycles=True)
-                a, b, n = an.cycle_window(res["r"])
-                V[hazard]["sigma"].append(res["sigma_mean"])
-                V[hazard]["r_mean"].append(res["r_mean"])
-                V[hazard]["r_max"].append(res["r_max"])
-                V[hazard]["period"].append((b - a) * dt / n if n else float("nan"))
-                states.append(res["state"])
-            out(f"  {hazard}: states {states}")
-            V[hazard]["atol"] = {k: 0.0 for k in OBS} | {"sigma": ZERO * V[hazard]["r_mean"][-1]}
-            for k in OBS:
-                v = V[hazard][k]
-                lim, p, why = limit(v, V[hazard]["atol"][k])
-                o = an.orders(torch.tensor(v, dtype=torch.float64)).tolist()
-                out(f"    {k:7s} " + "  ".join(f"{x:.6g}" for x in v)
-                    + f"   p {p:.2f} ({why})   dt->0 {lim:.6g}   orders "
-                    + " ".join(f"{x:.2f}" for x in o))
+            R = {dt: measure(runs[(name, hazard, dt)]["traj"], dt, POPS) for dt in DTS}
+            out(f"  {hazard}: states {[R[dt]['state'] for dt in DTS]}  cycles of r_{P0} "
+                f"{[R[dt]['n'] for dt in DTS]}  amp ratio "
+                f"{[round(R[dt]['ratio'], 4) for dt in DTS]}  max|H_rev - H_fwd - sigma| "
+                f"{max(R[dt][p]['chk'] for dt in DTS for p in POPS):.2e} nats/s")
+            pr = [R[dt]["period"] for dt in DTS]
+            row("period", pr)
+            why_per = limit(pr)[2]
+            unresolved = ([] if why_per in ("ok", "converged", "n/a")
+                          else [f"period order {why_per}"])
+            V[hazard] = {}
+            for p in POPS:
+                out(f"   [{p}]")
+                v = {k: [R[dt][p][k] for dt in DTS] for k in ("sigma", "r_mean", "r_max")}
+                v["period"] = pr
+                v["atol"] = {k: 0.0 for k in OBS} | {"sigma": ZERO * v["r_mean"][-1]}
+                V[hazard][p] = v
+                ext = [an.richardson(v["sigma"], p=q, p_range=P_RANGE)[0] for q in (1, 2)]
+                row("sigma", v["sigma"], v["atol"]["sigma"],
+                    f" (p=1 {ext[0]:.6g}, p=2 {ext[1]:.6g})")
+                row("r_mean", v["r_mean"])
+                row("r_max", v["r_max"])
+                # the divergent part of the path entropies: r_mean ln 2 per halving
+                rem = []
+                for c, f in zip(DTS, DTS[1:]):
+                    rl = R[f][p]["r_mean"] * math.log(2)
+                    dHf, dHr = R[f][p]["Hf"] - R[c][p]["Hf"], R[f][p]["Hr"] - R[c][p]["Hr"]
+                    rem.append(dHr - rl)
+                    out(f"    H {c:g}->{f:g}: dH_fwd {dHf:+.5g}  dH_rev {dHr:+.5g}  r_mean ln2 "
+                        f"{rl:.5g}  remainders fwd {dHf - rl:+.5g}  rev {dHr - rl:+.5g}")
+                rl = R[DTS[-1]][p]["r_mean"] * math.log(2)
+                if rem[-1] > REM_TOL * rl:
+                    unresolved.append(f"{p}: dH_rev - r_mean ln 2 = {rem[-1]:+.4g} > "
+                                      f"{REM_TOL:g} r_mean ln 2 at the finest halving")
+            out(f"  {hazard} verdict: "
+                + (f"UNRESOLVED ({'; '.join(unresolved)})" if unresolved else "resolved"))
+
+            # where in the cycle sigma sits, per population; diagnostic only
+            if all(R[dt]["n"] for dt in DTS):
+                figs[f"{name}-{hazard}"] = profile(R, name, hazard, DTS, SETUP.pops, P0)
+
         # one continuous-time model under every kernel: each against the first
         h0 = HAZARDS[0]
         for h in HAZARDS[1:]:
             out(f"  same limit? (dt->0 of {h} vs {h0}; else the finest dt)")
-            for k in OBS:
-                lc, _, wc = limit(V[h0][k], V[h0]["atol"][k])
-                ll, _, wl = limit(V[h][k], V[h]["atol"][k])
-                fc, fl = V[h0][k][-1], V[h][k][-1]
-                if wc == wl == "zero":
-                    out(f"    {k:7s} both zero (below {ZERO:g} nats per spike)")
-                elif wc in ("ok", "converged") and wl in ("ok", "converged"):
-                    out(f"    {k:7s} rel diff of limits {(ll - lc) / lc:+.2e}")
-                elif fc == fc:
-                    out(f"    {k:7s} rel diff at dt={DTS[-1]:g} {(fl - fc) / fc:+.2e}  "
-                        f"({h0} {wc}, {h} {wl})")
+            for p in POPS:
+                for k in OBS:
+                    lc, _, wc = limit(V[h0][p][k], V[h0][p]["atol"][k])
+                    ll, _, wl = limit(V[h][p][k], V[h][p]["atol"][k])
+                    fc, fl = V[h0][p][k][-1], V[h][p][k][-1]
+                    lab = f"{p} {k}"
+                    if wc == wl == "zero":
+                        out(f"    {lab:<10} both zero (below {ZERO:g} nats per spike)")
+                    elif wc in ("ok", "converged") and wl in ("ok", "converged"):
+                        out(f"    {lab:<10} rel diff of limits {(ll - lc) / lc:+.2e}")
+                    elif fc == fc:
+                        out(f"    {lab:<10} rel diff at dt={DTS[-1]:g} {(fl - fc) / fc:+.2e}  "
+                            f"({h0} {wc}, {h} {wl})")
 
         for j, (k, lab) in enumerate(OBS.items()):
             ax = axs[i, j]
             for c, hazard in zip((f"C{n}" for n in range(len(HAZARDS))), HAZARDS):
-                ax.plot(DTS, V[hazard][k], "o-", color=c, label=hazard)
-                lim = limit(V[hazard][k], V[hazard]["atol"][k])[0]
+                v = V[hazard][AGG]
+                ax.plot(DTS, v[k], "o-", color=c, label=hazard)
+                lim = limit(v[k], v["atol"][k])[0]
                 if lim == lim:
                     ax.plot(0, lim, "*", color=c, ms=10)
             ax.set_xlim(left=-0.02)
@@ -154,18 +260,21 @@ def plot(s, data: dict) -> None:
                 ax.set_xlabel("dt (ms)")
         axs[i, 0].set_ylabel(name)
     axs[0, 0].legend(fontsize=8)
-    fig.suptitle(f"{s.system} mean field: dt convergence of each kernel (★ = Richardson limit; "
-                 f"{s.ic} start, T_equi {s.t_equi:g} ms, T_meas {s.t_meas:g} ms, whole cycles)",
-                 fontsize=10)
+    fig.suptitle(f"{s.system} mean field, population {AGG}: dt convergence of each kernel "
+                 f"(★ = Richardson limit; {s.ic} start, T_equi {s.t_equi:g} ms, T_meas "
+                 f"{s.t_meas:g} ms, whole cycles of r_{P0})", fontsize=10)
     fig.tight_layout()
 
-    io.save_figs({"dt_convergence": fig}, __file__, s.system, dpi=120)
+    io.save_figs({"dt_convergence": fig} | figs, __file__, s.system, dpi=120)
     (io.fig_dir(__file__, s.system) / "tables.txt").write_text(
-        f"dt_convergence.py; mean field only; {tuple(HAZARDS)}; {s.ic} start; dt {tuple(DTS)}; "
-        f"T_equi {s.t_equi:g} ms, T_meas {s.t_meas:g} ms; averages over whole cycles "
-        f"(analysis.cycle_window on r); orders and Richardson from analysis.observed_order / "
-        f"richardson on the finest three steps with p in {P_RANGE}; converged below a relative spread of {RTOL:g}, "
-        f"sigma zero below {ZERO:g} nats per spike\n\n" + "\n".join(lines) + "\n")
+        f"dt_convergence.py, {s.system}; mean field only; {tuple(HAZARDS)}; {s.ic} start; "
+        f"dt {tuple(DTS)}; T_equi {s.t_equi:g} ms, T_meas {s.t_meas:g} ms; averages over whole "
+        f"cycles of r_{P0} (analysis.cycle_window); orders and Richardson from "
+        f"analysis.observed_order / richardson on the finest three steps with p in {P_RANGE}; "
+        f"converged below a relative spread of {RTOL:g}, sigma zero below {ZERO:g} nats per "
+        f"spike; unresolved if the period's order is out of range or changes sign, or if a "
+        f"population's H_rev grows faster than r_mean ln 2 by more than {REM_TOL:g} r_mean ln 2 "
+        f"at the finest halving\n\n" + "\n".join(lines) + "\n")
     if show:
         plt.show()
 
