@@ -1,19 +1,22 @@
 """ Mean field vs spin network for one system at a time, E1 (single excitatory population) or E-I
 (two populations): the conventions table per population, the fixed points, then rate and
 entropy production folded over the cycle, the last stretch of both, sigma against r and the
-age distributions (plots.mf_vs_sm); for E-I also the attractor in the (r_E, r_I) plane. """
+age distributions (mf_vs_sm); for E-I also the attractor in the (r_E, r_I) plane. """
 
 import math
 import time
+from collections.abc import Sequence
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+import numpy as np
 import torch
+from matplotlib.figure import Figure
 from scipy.sparse.linalg import ArpackNoConvergence
 
 import rdme.analysis as an
 import rdme.equations as eq
-import rdme.plots as rp
+from rdme.runs import figs as rf
 from rdme.runs import io
 from rdme.setups import SYSTEMS as SETUPS
 
@@ -134,6 +137,182 @@ if run_sim and (overwrite or not CACHE.exists()):
     print(f"Saved to {CACHE}.")
 
 
+# ── Figures ───────────────────────────────────────────────────────────────────
+
+def _np(x) -> np.ndarray:
+    """ Tensor or array to a plottable array, with a trailing singleton axis dropped.
+
+    The squeeze is not cosmetic: a single-population "m" is (T, 1), and plotting it
+    next to an aggregate (T,) series would otherwise need a different call. """
+    if torch.is_tensor(x):
+        x = x.detach().cpu().numpy()
+    x = np.asarray(x)
+    return x[..., 0] if x.ndim == 2 and x.shape[1] == 1 else x
+
+
+MODEL_STYLES = {"Spin Model": dict(ls="-", lw=1.5), "Mean Field": dict(ls="--", lw=2)}
+
+
+def _level_edges(x: np.ndarray, n: int = 80) -> np.ndarray | int:
+    """ About n histogram bins whose edges sit between the levels of a quantized sample (spin
+    counts are integers, so their running means take discrete values), each bin holding the
+    same number of levels; n plain bins when x is not quantized. """
+    lv = np.unique(np.round(x, 6))
+    if len(lv) < 2 or len(lv) > 20 * n:
+        return n
+    q = np.median(np.diff(lv))
+    w = q * max(1, int(np.ceil((lv[-1] - lv[0]) / q / n)))
+    return np.arange(lv[0] - q / 2, lv[-1] + w, w)
+
+
+def mf_vs_sm(r_mf: torch.Tensor, s_mf: torch.Tensor,    # (T, M) Hz and nats / neuron / s
+             r_sm: torch.Tensor, s_sm: torch.Tensor,    # (T, M) the same, spins
+             p_mf: torch.Tensor, p_sm: torch.Tensor,    # (M, Q) final age distributions
+             dt: float,
+             *,
+             pops: Sequence[str],                       # (M,) names of the columns
+             panels: Sequence[Sequence[str]] | None = None,  # pops drawn together; default one each
+             fixed_points: Sequence[tuple[torch.Tensor, bool]] = (),  # ((M,) Hz, stable)
+             title: str = "",
+             n_bins: int | None = None, # phase bins of the folded cycle; default one per step
+             last_ms: float = 200.0,    # window of the trace figure
+             smooth_ms: float = 1.0,    # running mean drawn over the raw spin traces
+             amp_tol: float = 0.05,     # mean-field peak-to-peak / mean below this: settled
+             ) -> dict[str, Figure]:
+    """ Four figures, keyed "cycle", "trace", "plane", "age", with one column per entry of
+    `panels` (e.g. (("E", "I"), ("tot",)) overlays E and I and gives the aggregate its own):
+
+      cycle  rate and sigma over one period, each model folded on its own cycle (phase 0 =
+             upward crossing of the mean of pops[0]'s rate), the mean field in one phase bin
+             per step and the spins in a quarter as many, unless n_bins sets both. When the mean field has settled
+             there is no cycle, and the figure is instead histograms of the spins' smoothed r
+             and sigma with the mean field's value marked.
+      trace  the last `last_ms` of r and sigma, the spins raw (faint) and smoothed.
+      plane  sigma against r: the folded cycles as loops (or the mean field's point), the
+             smoothed spin samples behind them, the fixed points at sigma = 0 (filled when
+             stable).
+      age    the final age distributions. """
+    panels = panels or [(p,) for p in pops]
+    col = {p: j for j, p in enumerate(pops)}
+    color = {p: rf.POP_COLORS.get(p, f"C{j}") for j, p in enumerate(pops)}
+    S, MF, SM = MODEL_STYLES, "Mean Field", "Spin Model"
+    n_smooth = max(1, round(smooth_ms / dt))
+    r_sm_s, s_sm_s = an.running_mean(r_sm, n_smooth), an.running_mean(s_sm, n_smooth)
+    n_mf = an.cycle_window(r_mf[:, 0], rel_tol=amp_tol)[2]
+    R, SIG = "r (Hz)", "σ (nats / neuron / s)"
+    figs = {}
+
+    def grid(name, kind, nrows, height, note="", **kw):
+        n = len(panels)
+        fig, axs = plt.subplots(nrows, n, squeeze=False, figsize=(max(9.0, 6.0 * n), height),
+                                **kw)
+        fig.suptitle("\n".join(x for x in (kind, title, note) if x), fontsize=8)
+        figs[name] = fig
+        return axs
+
+    def finish(ax, ylabel=None, xlabel=None, title=None):
+        if ylabel: ax.set_ylabel(ylabel)
+        if xlabel: ax.set_xlabel(xlabel)
+        if title: ax.set_title(title)
+        ax.grid(alpha=0.3)
+        ax.legend(fontsize=7)
+
+    def names(ps):
+        return ", ".join(ps)
+
+    # cycle
+    folded = None
+    if n_mf >= 2:
+        a, b, _ = an.cycle_window(r_mf[:, 0], rel_tol=amp_tol)
+        P = (b - a) * dt / n_mf
+        ref_sm, P_sm, n_sm = an.noisy_cycles(r_sm[:, 0], dt, P, rel_tol=amp_tol)
+        axs = grid("cycle", "Folded cycle", 2, 6.5, sharex=True,
+                   note=f"mean field {n_mf} cycles of {P:.2f} ms, spins {n_sm} of {P_sm:.2f} ms")
+        ref = {MF: r_mf[:, 0], SM: ref_sm}
+        data = {MF: (r_mf, s_mf), SM: (r_sm, s_sm)}
+        # the mean field one bin per step; the spins a quarter of that, ~4x the samples a bin
+        nb = n_bins or round((b - a) / n_mf)
+        nb = {MF: nb, SM: nb if n_bins else max(50, nb // 4)}
+        folded = {k: [(an.phase_profile(r[:, j], ref[k], nb[k]).numpy(),
+                       an.phase_profile(s[:, j], ref[k], nb[k]).numpy())
+                      for j in range(len(pops))] for k, (r, s) in data.items()}
+        ph = {k: (np.arange(n) + 0.5) / n for k, n in nb.items()}
+        for c, ps in enumerate(panels):
+            for p in ps:
+                for k in (SM, MF):
+                    for i in (0, 1):
+                        axs[i, c].plot(ph[k], folded[k][col[p]][i], color=color[p], **S[k],
+                                       label=f"{p}, {k}")
+            finish(axs[0, c], R, title=f"Firing rate {names(ps)}, folded over the cycle")
+            finish(axs[1, c], SIG, f"phase (0 = upward crossing of mean r_{pops[0]})",
+                   f"Entropy production {names(ps)}, folded over the cycle")
+    else:
+        axs = grid("cycle", "Distributions (the mean field has settled)", 2, 6.5)
+        for c, ps in enumerate(panels):
+            for i, (x_sm, x_mf, what) in enumerate(((r_sm_s, r_mf, R), (s_sm_s, s_mf, SIG))):
+                ax = axs[i, c]
+                for p in ps:
+                    x = _np(x_sm[:, col[p]])
+                    ax.hist(x, bins=_level_edges(x), density=True, color=color[p], alpha=0.4,
+                            label=f"{p}, {SM}, {smooth_ms:g} ms mean")
+                    ax.axvline(float(x_mf[:, col[p]].mean()), color=color[p], **S[MF],
+                               label=f"{p}, {MF}")
+                finish(ax, "density", what, f"{what.split(' ')[0]} {names(ps)}")
+
+    # trace
+    axs = grid("trace", f"Last {last_ms:g} ms", 2, 6.5, sharex=True)
+    n = min(len(r_mf), round(last_ms / dt))
+    t = np.arange(len(r_mf) - n, len(r_mf)) * dt
+    for c, ps in enumerate(panels):
+        for i, (raw, smo, mf, y) in enumerate(((r_sm, r_sm_s, r_mf, R),
+                                               (s_sm, s_sm_s, s_mf, SIG))):
+            ax = axs[i, c]
+            for p in ps:
+                j = col[p]
+                ax.plot(t, _np(raw[-n:, j]), color=color[p], lw=0.5, alpha=0.2)
+                ax.plot(t, _np(smo[-n:, j]), color=color[p], **S[SM],
+                        label=f"{p}, {SM} ({smooth_ms:g} ms mean; raw faint)")
+                ax.plot(t, _np(mf[-n:, j]), color=color[p], **S[MF], label=f"{p}, {MF}")
+            finish(ax, y, "time (ms)" if i == 1 else None,
+                   f"{'Firing rate' if i == 0 else 'Entropy production'} {names(ps)}")
+
+    # plane
+    axs = grid("plane", "Phase plane: σ against r", 1, 5)
+    for c, ps in enumerate(panels):
+        ax = axs[0, c]
+        for p in ps:
+            j = col[p]
+            ax.plot(_np(r_sm_s[:, j]), _np(s_sm_s[:, j]), ".", color=color[p], alpha=0.04,
+                    ms=2)
+            if folded is not None:
+                for k in (SM, MF):
+                    r, s = folded[k][j]
+                    ax.plot(np.append(r, r[0]), np.append(s, s[0]), color=color[p], **S[k],
+                            label=f"{p}, {k}, folded cycle")
+            else:
+                ax.plot(float(r_mf[:, j].mean()), float(s_mf[:, j].mean()), "D",
+                        color=color[p], ms=7, label=f"{p}, {MF}")
+            for r, stable in fixed_points:
+                ax.plot(float(r[j]), 0.0, "o", ms=9, mew=2, mec="k" if stable else color[p],
+                        mfc=color[p] if stable else "none", ls="none",
+                        label=f"{p}, fixed point ({'stable' if stable else 'unstable'})")
+        finish(ax, f"σ (nats / neuron / s)", "r (Hz)",
+               f"σ against r, {names(ps)} (dots: spins, {smooth_ms:g} ms mean)")
+
+    # age
+    axs = grid("age", "Age distributions", 1, 4)
+    u = _np(torch.arange(p_mf.shape[-1], dtype=torch.float64) * dt)
+    for c, ps in enumerate(panels):
+        for p in ps:
+            for k, pk in ((SM, p_sm), (MF, p_mf)):
+                axs[0, c].plot(u, _np(pk[col[p]]), color=color[p], **S[k], label=f"{p}, {k}")
+        finish(axs[0, c], "p(u)", "age u (ms)", f"Firing age distribution, {names(ps)}")
+
+    for f in figs.values():
+        f.tight_layout()
+    return figs
+
+
 # ── Analysis & Plot ───────────────────────────────────────────────────────────
 
 def rows(traj: dict, a: int, b: int) -> dict:
@@ -217,7 +396,7 @@ if run_plot:
         hz = lambda x: x.double() / dt * 1e3
         fps = [(hz(r), bool(u < 0)) for r, u in zip(d["roots"], d["mu"])]
         if M == 1:
-            figs |= rp.mf_vs_sm(r_mf, s_mf, r_sm, s_sm, d["p_mf"], d["p_sm"], dt, pops=POPS,
+            figs |= mf_vs_sm(r_mf, s_mf, r_sm, s_sm, d["p_mf"], d["p_sm"], dt, pops=POPS,
                                 fixed_points=fps, title=TITLE)
         else:
             # E and I overlaid, the aggregate (E_ratio-weighted, as m_tot) in its own column
@@ -225,7 +404,7 @@ if run_plot:
             w = torch.tensor([e, 1 - e], dtype=torch.float64)
             tot = lambda x, x_tot: torch.cat([x, hz(x_tot)[:, None]], 1)
             ages = lambda p: torch.cat([p.double(), (w @ p.double())[None]])
-            figs |= rp.mf_vs_sm(tot(r_mf, mf_traj2["m_tot"]), tot(s_mf, mf_traj2["sigma_tot"]),
+            figs |= mf_vs_sm(tot(r_mf, mf_traj2["m_tot"]), tot(s_mf, mf_traj2["sigma_tot"]),
                                 tot(r_sm, sm_traj2["m_tot"]), tot(s_sm, sm_traj2["sigma_tot"]),
                                 ages(d["p_mf"]), ages(d["p_sm"]), dt, pops=POPS + ("tot",),
                                 panels=(POPS, ("tot",)),
@@ -253,6 +432,6 @@ if run_plot:
         fig.tight_layout()
         figs["attractor"] = fig
 
-    rp.save(figs, dir=FIG, stamp=False)
+    rf.save(figs, dir=FIG)
     if show:
         plt.show()

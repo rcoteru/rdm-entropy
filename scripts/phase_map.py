@@ -28,9 +28,9 @@ from matplotlib.patches import Rectangle
 
 import rdme.analysis as an
 import rdme.equations as eq
-import rdme.plots as rp
 import rdme.stability as stab
 from rdme.runs import chunks, cli
+from rdme.runs import figs as rf
 from rdme.setups import SYSTEMS as SETUPS
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
@@ -200,9 +200,8 @@ def plot(s, d: dict) -> None:
         ax.set_ylabel(g.ya.label)
     fig.tight_layout()
 
-    rp.save({"phase_map": fig},
-            dir=Path(__file__).parent / "figures" / Path(__file__).stem / f"{s.system}-{s.map}",
-            stamp=False)
+    rf.save({"phase_map": fig},
+            dir=Path(__file__).parent / "figures" / Path(__file__).stem / f"{s.system}-{s.map}")
     if show:
         plt.show()
 

@@ -27,9 +27,9 @@ from matplotlib.colors import LogNorm
 
 import rdme.analysis as an
 import rdme.equations as eq
-import rdme.plots as rp
 import rdme.stability as stab
 from rdme.runs import chunks, cli, io
+from rdme.runs import figs as rf
 from rdme.setups import SYSTEMS as SETUPS
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
@@ -172,7 +172,7 @@ def plot(s, ref: dict) -> None:
     # rate: mean and range over the cycle
     ax = axs[1]
     for j, p in enumerate(pops):
-        col = rp.POP_COLORS[p]
+        col = rf.POP_COLORS[p]
         ax.fill_between(x, ref["r_min"][:, j], ref["r_max"][:, j], color=col, alpha=0.15,
                         lw=0)
         ax.plot(x, ref["r_mean"][:, j], color=col, lw=1.8, label=f"r̄_{p}")
@@ -183,7 +183,7 @@ def plot(s, ref: dict) -> None:
     # entropy production
     ax = axs[2]
     for j, p in enumerate(pops):
-        ax.plot(x, ref["sigma"][:, j], color=rp.POP_COLORS[p], lw=1.8, label=f"σ_{p}")
+        ax.plot(x, ref["sigma"][:, j], color=rf.POP_COLORS[p], lw=1.8, label=f"σ_{p}")
     ax.set_yscale("symlog", linthresh=0.1)
     ax.set_ylabel("σ (nats / neuron / s)")
 
@@ -224,9 +224,8 @@ def plot(s, ref: dict) -> None:
         ax.legend(fontsize=7, ncol=2)
     fig.tight_layout()
 
-    rp.save({"sweep": fig},
-            dir=Path(__file__).parent / "figures" / Path(__file__).stem / f"{s.system}-{s.sweep}",
-            stamp=False)
+    rf.save({"sweep": fig},
+            dir=Path(__file__).parent / "figures" / Path(__file__).stem / f"{s.system}-{s.sweep}")
     if show:
         plt.show()
 
