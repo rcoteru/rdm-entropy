@@ -120,23 +120,6 @@ def cache_file(file: str | Path, s: SimpleNamespace) -> Path:
                           root=chunks.cache_root(Path(file).resolve().parents[1] / "cache"))
 
 
-def find(script: str | Path, **want) -> dict:
-    """ The data of the newest cache file of `script` whose settings agree with `want` (the
-    settings not named, a tile say, may be anything); `want` must name the system and the
-    selection that tag the file. Exits with the command that computes it if there is none. """
-    tag = SimpleNamespace(**{k: want[k] for k in ("system", "map", "sweep", "cut") if k in want})
-    out = cache_file(script, tag)
-    for f in sorted(out.parent.glob(f"{out.stem.rsplit('_', 1)[0]}_*{out.suffix}"),
-                    key=lambda f: f.stat().st_mtime, reverse=True):
-        d = torch.load(f, weights_only=False)
-        if all(d["settings"].get(k) == v for k, v in want.items()):
-            return d["data"]
-    opts = " ".join(f"--{k.replace('_', '-')} {v:g}" if isinstance(v, float)
-                    else f"--{k.replace('_', '-')} {v}" for k, v in want.items() if v is not None)
-    sys.exit(f"No {Path(script).stem} cache in {out.parent} with {want}; first\n"
-             f"  uv run scripts/{Path(script).name} run {opts}")
-
-
 def _threads() -> None:
     if os.environ.get("SLURM_CPUS_PER_TASK"):
         torch.set_num_threads(int(os.environ["SLURM_CPUS_PER_TASK"]))

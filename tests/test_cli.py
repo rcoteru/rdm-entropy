@@ -136,16 +136,3 @@ def test_list(script, capsys):
     main("list")
     out = capsys.readouterr().out
     assert "E1 preset:" in out and "f3det.J.cycle" in out and "f5.w_EI.onset" in out
-
-
-def test_find_matches_on_the_named_settings(script):
-    main, _, _, cache = script
-    main("run", "--tile", "4")
-    main("run", "--dt", "0.05")
-    fake = cache.parent / "scripts" / "fake.py"
-    # any tile: the --tile 4 run
-    assert torch.equal(cli.find(fake, system="E1", dt=0.1)["x"],
-                       torch.arange(N, dtype=torch.float64) * 0.1)
-    assert cli.find(fake, system="E1", dt=0.05)["x"][1] == pytest.approx(0.05)
-    with pytest.raises(SystemExit, match="--dt 0.2"):
-        cli.find(fake, system="E1", dt=0.2)

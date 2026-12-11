@@ -6,28 +6,29 @@ Each section answers one question:
   Fixed points            where are they?  Newton (any M) and scalar bracketing (M = 1), generic
                           over a residual G(m) = m - F(m); F itself is equations.fp_overlap_map.
   Linear stability        is a fixed point stable, and how does it lose stability?
-                          leading_modes (ARPACK) for the leading eigenvalues and their
-                          frequencies; leading_growth (power iteration) for the growth rate where
-                          the leading modes are too degenerate for ARPACK; jacobian_eigvals (dense)
-                          as the oracle the other two are tested against.
+                          The characteristic equation of the one-step map: count_unstable for
+                          the number of unstable eigenvalues, leading_root for the leading one
+                          (mu and frequency), char_roots for any root by Newton, whatever the
+                          degeneracy; jacobian_eigvals (dense) as the oracle they are tested
+                          against.
   Bifurcations on a cut   where along a 1-D cut do the fixed points change, and how? scan_cut
-                          for the fixed points and growth rates on a grid, find_bifurcations
+                          for the fixed points and their stability on a grid, find_bifurcations
                           for the saddle-nodes (bisected on the count) and the crossings of the
-                          unit circle -- Hopf, period-doubling, branch point -- (bisected with
-                          ARPACK).
+                          unit circle -- Hopf, period-doubling, branch point -- (by Newton on
+                          the characteristic equation).
   Attractors              what does a run actually reach? classify_attractor,
                           on trajectories from batched runs; resolve_settling
                           for the runs too slow near a bifurcation to have got there. Not a bifurcation
                           question: a cycle growing into bursts, or one coexisting with a
                           stable fixed point, is invisible to the fixed points.
 
-Devices (measured 2026-11-19, E-I state D = 8924, RTX 4070 SUPER): batched work belongs on the
-GPU, single systems on the CPU.
-  - Newton over a batch: 81 systems x 36 starts took 78 s on the CPU; 27 x 36 took 0.4 s on the
-    GPU. A chunk iterates until its slowest row converges, so the rows run in chunks of
-    NEWTON_CHUNK, which halve on out-of-memory (run_chunked).
-  - Power iteration over a batch: 0.43 ms per step for 81 systems on the GPU, 2.2 ms on the CPU.
-  - ARPACK is sequential in single-system JVPs, 0.22 ms on the CPU against 0.44 ms on the GPU.
+Devices (RTX 4070 SUPER): batched work belongs on the GPU.
+  - Newton over a batch (2026-11-19): 81 systems x 36 starts took 78 s on the CPU; 27 x 36 took
+    0.4 s on the GPU. A chunk iterates until its slowest row converges, so the rows run in
+    chunks of NEWTON_CHUNK, which halve on out-of-memory (run_chunked).
+  - The characteristic equation (2026-12-11, dt = 0.1): count_unstable 20 / 35 ms per system
+    (E1 / E-I) on the GPU against 270 / 650 ms on the CPU; leading_root 0.4 / 0.5 s against
+    2.2 / 11 s.
 Every function runs on the device of the tensors (or the model) it is given; the scan helpers
 take the device as an argument. """
 
@@ -36,12 +37,11 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Sequence
 
-import numpy as np
 import torch
-from scipy.sparse.linalg import ArpackNoConvergence, LinearOperator, eigs
 
 import rdme.analysis as an
 import rdme.equations as eq
+import rdme.hazards as hzd
 
 # Memory
 # ~~~~~~
@@ -337,20 +337,18 @@ def deduplicate(roots: torch.Tensor,       # (R, M)
 # Linear stability
 # ~~~~~~~~~~~~~~~~
 #
-# All three act on the linearization of the one-step map on the FULL state (age distributions and
-# synaptic terms, RDMNetwork.state_map), not of the overlap map F, whose Jacobian says nothing
-# about age-resolved perturbations. A growth rate mu = ln|lambda|/dt < 0 is stable.
+# Everything here is about the linearization of the one-step map on the FULL state (age
+# distributions and synaptic terms, RDMNetwork.state_map), not of the overlap map F, whose
+# Jacobian says nothing about age-resolved perturbations. A growth rate mu = ln|lambda|/dt < 0 is
+# stable.
 #
 # The spectrum, measured on the E-I Fig. 5 cut (2026-11-19): a few isolated leading modes, then a
-# band of ~Q near-degenerate eigenvalues (the roots of the discrete renewal polynomial). ARPACK
-# converges on the isolated modes at k <= 4 (k = 6 reaches into the band: 4.3k matvecs against
-# 240k). Deep on the stable side the leading modes themselves become degenerate in modulus (two
-# pairs within ~1e-4 /ms, more just below) and ARPACK fails at any k, ncv or tol; the growth rate
-# still converges there under power iteration, which is what leading_growth is for. The real fix
-# for such spectra is root-finding on the characteristic equation, mode by mode; not done.
-#
-# Tried and dropped: ARPACK on the propagator J^p with Rayleigh-Ritz recovery, to widen the gap to
-# the band -- slower at every p tried (p = 20 not converged after 9 min against 1.1 s at p = 1).
+# band of ~Q near-degenerate eigenvalues (the roots of the discrete renewal polynomial); deep on
+# the stable side the leading modes themselves become degenerate in modulus (two pairs within
+# ~1e-4 /ms). Iterative eigensolvers struggle there: ARPACK failed at any k, ncv or tol, and
+# took 12k-603k matvecs per solve near the E1 f3det.J Hopf (removed 2026-12-11, with the power
+# iteration that stood in for it). The characteristic equation finds roots one by one and counts
+# them exactly, so degeneracy costs it nothing.
 
 def jacobian_eigvals(state_map: Callable[[torch.Tensor], torch.Tensor],
                      x: torch.Tensor,     # (D,) state vector at the fixed point
@@ -364,83 +362,154 @@ def jacobian_eigvals(state_map: Callable[[torch.Tensor], torch.Tensor],
     return torch.linalg.eigvals(jac)
 
 
-def leading_modes(state_map: Callable[[torch.Tensor], torch.Tensor], x: torch.Tensor,
-                  dt: float, k: int = 4, ncv: int = 40, tol: float = 1e-8,
-                  maxiter: int = 20000, v0: torch.Tensor | None = None) -> dict:
-    """ The k leading modes of the linearization of the one-step map `state_map` at `x` (D,),
-    for ONE system: ARPACK on Jacobian-vector products, the eigenvalues of largest modulus
-    only. `tol` is ARPACK's relative accuracy on the eigenvalues; its default (machine
-    precision) is what made it stall (322k matvecs against 7k at 1e-6, mu unchanged to 7
-    digits). If it does not converge on k, retries with k = 2 (one leading pair, or two real
-    modes) before giving up with ArpackNoConvergence -- which says the modes were too crowded
-    to resolve, NOT that the point is stable: leading_growth gets the rate there.
+# The characteristic equation
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#
+# The eigenvalues z = exp(s), s = (mu + i omega) dt, of the same linearization of state_map, as
+# the roots of det D(w), w = 1/z, an M x M determinant built from the fixed point in O(Q M) per
+# evaluation: docs/characteristic_equation.md derives it from equations.advance line by line.
+# Every non-zero Jacobian eigenvalue is a root and every root an eigenvalue, and roots are found
+# one by one by Newton, so degenerate leading modes cost nothing more than isolated ones.
 
-    `v0` (D,) starts the iteration, e.g. the `v` of a neighbouring point in a scan. CPU: the
-    JVPs are sequential and single-system, 0.22 ms each against 0.44 ms on the GPU.
-
-    Returns
-      mu        (k,) growth rates ln|lambda| / dt, in 1/ms, decreasing; stable iff all < 0
-      omega     (k,) angular frequencies arg(lambda) / dt, in rad/ms; a conjugate pair carries
-                both signs, a real mode 0 (or pi/dt if negative)
-      v         (D,) real part of the leading eigenvector, a warm start for the next solve
-      n_matvec  Jacobian-vector products used, over every attempt """
-    _, jvp = torch.func.linearize(state_map, x)
-    D, n = x.numel(), [0]
-
-    def mv(v):
-        n[0] += 1
-        return jvp(torch.from_numpy(np.ascontiguousarray(v, dtype=np.float64))
-                   .to(x)).cpu().numpy()
-
-    A  = LinearOperator((D, D), matvec=mv, dtype=np.float64)
-    v0 = None if v0 is None else v0.detach().cpu().double().numpy()
-    for kk in dict.fromkeys((k, 2)):
-        try:
-            w, V = eigs(A, k=kk, ncv=min(ncv, D - 1), which="LM", tol=tol, maxiter=maxiter,
-                        v0=v0)
-        except ArpackNoConvergence:
-            continue
-        o = np.argsort(-np.abs(w))
-        w, V = torch.from_numpy(w[o]), torch.from_numpy(V[:, o])
-        return dict(mu=w.abs().log() / dt, omega=w.angle() / dt, v=V[:, 0].real.clone(),
-                    n_matvec=n[0])
-    raise ArpackNoConvergence(f"no convergence at k = {k} or 2 ({n[0]} matvecs)", [], [])
+def char_data(mf, m: torch.Tensor) -> dict:
+    """ What the characteristic equation reads off the fixed points with overlaps m (*b, M) of
+    the model mf, each (*b, M, Q) unless noted: Phi*, dPhi/dh and psi = -d ln(1 - Phi)/dh at h*
+    (all 0 on the window), p*, the integration age e_n = max(n - n_abs, 0); alpha_m, alpha_s
+    (*b, M); W (*b, M, M); dt. """
+    m = torch.as_tensor(m, device=mf.device, dtype=mf.dtype)
+    p, S, _ = mf.fp_state(m)
+    h = eq.field(S, mf.R, mf.theta)
+    hz, one = hzd.HAZARDS[mf.hazard], torch.ones_like(h)
+    Phi, dPhi = torch.func.jvp(lambda x: eq.per_population(hz.phi, x, mf.beta, mf.nu0, mf.dt),
+                               (h,), (one,))
+    _, dlog1m = torch.func.jvp(lambda x: eq.per_population(hz.log1m_phi, x, mf.beta, mf.nu0,
+                                                           mf.dt), (h,), (one,))
+    blocked = mf.blocked.expand_as(Phi)
+    lead = Phi.shape[:-1]
+    return dict(Phi=Phi.masked_fill(blocked, 0.0), dPhi=dPhi.masked_fill(blocked, 0.0),
+                psi=(-dlog1m).masked_fill(blocked, 0.0), p=p,
+                e=eq.integration_age(blocked).to(Phi.dtype),
+                alpha=mf.alpha_m.expand(lead), alpha_s=mf.alpha_s.expand(lead),
+                W=mf.w.expand(lead + (mf.M,)), dt=mf.dt)
 
 
-def leading_growth(state_map: Callable[[torch.Tensor], torch.Tensor], x: torch.Tensor,
-                   dt: float, t_ms: float = 1000.0, seed: int = 0) -> torch.Tensor:
-    """ Leading growth rate mu (1/ms) of the linearization of `state_map` at `x`, by power
-    iteration, for one system, x (D,) -> (), or for a batch, x (*b, D) -> (*b,), each row
-    iterated on its own (state_map must then be a batched model's).
+def char_matrix(c: dict, s: torch.Tensor) -> torch.Tensor:
+    """ D(w) (*b, K, M, M) at w = e^{-s}, s (*b, K) complex, for the systems of char_data c
+    (*b, ...): D_ab = (1 - a^a) delta_ab - b^a W_ab g_s^b, docs/characteristic_equation.md §3
+    in closed form. The delta-p recursion is a cumulative sum because p*(n) = m* S_0(n) on the
+    interior bins: B_n = -w^n p*(n) sum_{k<n} w^{-k} psi_k sigma_k. O(Q M) per (system, s). """
+    s = s.to(torch.promote_types(c["Phi"].dtype, torch.complex64))         # the data's precision
+    Phi, dPhi, psi, p, e = (c[k].unsqueeze(-3).to(s.dtype) for k in ("Phi", "dPhi", "psi", "p", "e"))
+    al = c["alpha"].unsqueeze(-2).unsqueeze(-1).to(s.dtype)                # (*b, 1, M, 1)
+    al_s = c["alpha_s"].unsqueeze(-2).to(s.dtype)                          # (*b, 1, M)
+    sn = s[..., None, None]                                                # (*b, K, 1, 1)
+    w = torch.exp(-sn)
+    n = torch.arange(Phi.shape[-1], device=s.device, dtype=torch.float64)
+    # sigma_n = alpha w sum_{j<e_n} ((1-alpha) w)^j, as a ratio of expm1s: exact at e_n = 0
+    L = torch.log(1 - al) - sn
+    sig = al * w * torch.expm1(e * L) / torch.expm1(L)                     # (*b, K, M, Q)
+    PhiL = Phi[..., -1:]
+    dP = (Phi - PhiL)[..., :-1]                                            # interior bins
+    a = (dP * torch.exp(-(n[:-1] + 1) * sn) * p[..., :-1]).sum(-1) / p[..., 0]
+    term = torch.exp(n * sn) * psi * sig
+    C = torch.cumsum(term, -1) - term                                      # sum over k < n
+    b = (-(dP * torch.exp(-n[:-1] * sn) * p[..., :-1] * C[..., :-1]).sum(-1)
+         + (p * dPhi * sig).sum(-1))                                       # (*b, K, M)
+    w = w[..., 0]                                                          # (*b, K, 1)
+    g_s = al_s * w / (c["dt"] * (1 - (1 - al_s) * w))                      # (*b, K, M)
+    W = c["W"].unsqueeze(-3).to(s.dtype)                                   # (*b, 1, M, M)
+    return torch.diag_embed(1 - a) - b.unsqueeze(-1) * W * g_s.unsqueeze(-2)
 
-    A renormalized tangent vector is pushed for t_ms of burn-in, then for t_ms more, and mu is
-    the least-squares slope of its cumulative log norm against time -- the slope, not
-    (end - start)/T: a single vector's norm oscillates with a leading complex pair, and the
-    endpoints would carry that phase. The rate converges where the leading modes are
-    degenerate and ARPACK cannot; no frequency comes out of it.
 
-    Measured on the E-I Fig. 5 cut at dt = 0.1, t_ms = 1000 (2026-11-19): within 2e-5 /ms of
-    ARPACK where ARPACK converges, within 5e-4 of the dense spectrum at a degenerate point,
-    closing slowly with t_ms. Batches belong on the GPU: 0.43 ms per step for 81 systems there,
-    2.2 ms on the CPU. """
-    _, jvp = torch.func.linearize(state_map, x)
-    g = torch.Generator().manual_seed(seed)
-    # one start vector for every row, so a batch's rows match their systems run alone
-    v = torch.randn(x.shape[-1], dtype=x.dtype, generator=g).to(x).expand_as(x)
-    v = v / v.norm(dim=-1, keepdim=True)
-    n = eq.n_steps(t_ms, dt, name="t_ms")
-    logn = torch.zeros((n,) + x.shape[:-1], dtype=torch.float64, device=x.device)
-    acc = torch.zeros(x.shape[:-1], dtype=torch.float64, device=x.device)
-    for t in range(2 * n):
-        v = jvp(v)
-        s = v.norm(dim=-1, keepdim=True)
-        v = v / s
-        if t >= n:
-            acc = acc + s.squeeze(-1).log()
-            logn[t - n] = acc
-    tt = torch.arange(n, dtype=torch.float64, device=x.device) * dt
-    tt = (tt - tt.mean()).reshape((n,) + (1,) * (x.dim() - 1))
-    return ((tt * (logn - logn.mean(0))).sum(0) / (tt * tt).sum(0)).cpu()
+def char_det(c: dict, s: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """ f(s) = det D(e^{-s}) and df/ds, each (*b, K), at s = (mu + i omega) dt (*b, K).
+    df/ds = sum_j det(D with column j replaced by dD/ds's): no solve, so finite at a root. """
+    D, dD = torch.func.jvp(lambda s: char_matrix(c, s), (s,), (torch.ones_like(s),))
+    M = D.shape[-1]
+    cols = [torch.linalg.det(torch.where(torch.arange(M, device=D.device) == j, dD, D))
+            for j in range(M)]
+    return torch.linalg.det(D), sum(cols)
+
+
+def char_roots(c: dict, s: torch.Tensor, tol: float = 1e-12, maxiter: int = 50,
+               max_step: float = 0.05) -> tuple[torch.Tensor, torch.Tensor]:
+    """ Newton on f(s) = det D(e^{-s}) from every start s (*b, K), each step capped at
+    max_step in |s|: the roots (*b, K) and a converged mask (a finite step below tol in s,
+    i.e. tol/dt in mu and omega). """
+    s = s.clone()
+    ok = torch.zeros(s.shape, dtype=torch.bool, device=s.device)
+    bad = torch.zeros_like(ok)
+    for _ in range(maxiter):
+        f, df = char_det(c, s)
+        step = f / df
+        bad = bad | ~torch.isfinite(step)
+        step = torch.where(ok | bad, 0.0, step)
+        size = step.abs()
+        step = torch.where(size > max_step, step * (max_step / size), step)
+        s = s - step
+        ok = (ok | (size < tol)) & ~bad
+        if bool((ok | bad).all()):
+            break
+    return s, ok
+
+
+def leading_root(c: dict, n_starts: int = 32, chunk: int = 1024, tol: float = 1e-12) -> dict:
+    """ The leading eigenvalue of ONE system (char_data unbatched): mu (1/ms), omega (rad/ms,
+    >= 0; the spectrum is closed under conjugation) and s = (mu + i omega) dt.
+
+    Newton alone does not find it: det D has degree ~M Q in w and oscillates, and the basin of
+    a given root is narrow (E1 f3det, J = 155: 256 starts on the unit circle all missed the
+    leading pair at omega dt = 0.0069). So: raise a line Re s = mu_p dt until count_unstable
+    finds no root above it (from mu_p = 1e-3 /ms, doubling). Every root is then below the line and the leading one is the
+    closest, and |f/f'| estimates that distance, so Newton starts from the n_starts points of
+    a fine grid on the line where it is smallest. The result is checked by the count: exactly
+    one real root or one pair just below it, else ValueError. """
+    dt, (M, Q) = c["dt"], c["Phi"].shape[-2:]
+    mu_p = 1e-3                     # not 0: at a bifurcation a root sits on the unit circle
+    while count_unstable(c, mu_p) > 0:
+        mu_p *= 2
+    th = torch.linspace(0.0, math.pi, 4 * M * Q, dtype=torch.float64)
+    s = torch.complex(torch.full_like(th, mu_p * dt), th).to(c["Phi"].device)
+    dist = torch.cat([(lambda f: (f[0] / f[1]).abs())(char_det(c, s[i:i + chunk]))
+                      for i in range(0, len(s), chunk)])
+    s, ok = char_roots(c, s[dist.argsort()[:n_starts]], tol=tol)
+    s = s[ok]
+    s = torch.complex(s.real, s.imag.abs())
+    lead = s[s.real.argmax()]
+    mu, omega = float(lead.real) / dt, float(lead.imag) / dt
+    want = 1 if omega * dt < 1e-9 or abs(omega * dt - math.pi) < 1e-9 else 2
+    got = count_unstable(c, mu - 1e-6 * max(1.0, abs(mu)))
+    if got != want:
+        raise ValueError(f"leading_root: {got} roots at or above mu = {mu:.6g}, expected {want}")
+    return dict(mu=mu, omega=omega, s=lead)
+
+
+def count_unstable(c: dict, mu: float = 0.0, n_theta: int = 4096, chunk: int = 1024,
+                   max_refine: int = 30) -> int:
+    """ The number of eigenvalues of ONE system with growth rate above mu (1/ms), each
+    conjugate pair counting twice, by the argument principle: the winding of det D(w) on
+    |w| = e^{-mu dt} (docs/characteristic_equation.md §4). Starts from n_theta points and
+    bisects every interval whose phase step exceeds pi/4, so a root close to the circle is
+    resolved rather than skipped; raises if max_refine rounds do not suffice. """
+    dev = c["Phi"].device
+
+    def det_at(th):        # w = e^{-s} counterclockwise on |w| = e^{-mu dt}
+        s = torch.complex(torch.full_like(th, mu * c["dt"]), -th).to(dev)
+        return torch.cat([torch.linalg.det(char_matrix(c, s[i:i + chunk]))
+                          for i in range(0, len(s), chunk)]).cpu()
+
+    th = torch.linspace(0.0, 2 * math.pi, n_theta + 1, dtype=torch.float64)
+    f = det_at(th)
+    for _ in range(max_refine):
+        d = torch.angle(f[1:] / f[:-1])
+        big = d.abs() > math.pi / 4
+        if not bool(big.any()):
+            return round(float(d.sum()) / (2 * math.pi))
+        mid = 0.5 * (th[:-1] + th[1:])[big]
+        th, o = torch.sort(torch.cat([th, mid]))
+        f = torch.cat([f, det_at(mid)])[o]
+    raise ValueError(f"count_unstable: phase not resolved after {max_refine} refinements "
+                     f"(a root within round-off of |z| = e^(mu dt)?)")
 
 
 # Bifurcations along a cut
@@ -448,18 +517,20 @@ def leading_growth(state_map: Callable[[torch.Tensor], torch.Tensor], x: torch.T
 #
 # A cut is a 1-D family of systems, built by `build(values, device)`: a batched RDMNetwork, one
 # system per value, for scan_cut on the GPU; and one system per value on the CPU for the
-# bisections.
+# saddle-node bisections and the crossings.
 
 def scan_cut(build: Callable[[torch.Tensor, str], object], values: Sequence[float],
              device: str = "cuda" if torch.cuda.is_available() else "cpu",
-             n_per_axis: int = 12, t_ms: float = 1000.0,
+             n_per_axis: int = 12, leading: bool = False,
              chunk: int | None = NEWTON_CHUNK) -> list[dict]:
-    """ Every fixed point and its leading growth rate at each value of a cut, as a list of
-    {"value", "m" (R, M), "r" (R, M) Hz, "mu" (R,)}, roots sorted by the first population.
+    """ Every fixed point and its stability at each value of a cut, as a list of {"value",
+    "m" (R, M), "r" (R, M) Hz, "n_unstable" (R,) long}, roots sorted by the first population;
+    with `leading`, also "mu" (R,) 1/ms and "omega" (R,) rad/ms of each one's leading
+    eigenvalue (leading_root: ~0.5 s per root on the GPU, against ~30 ms for the count).
 
     The fixed points come from a batched Newton (fp_sweep, in chunks of `chunk` rows) from
     a lattice over the physical box, plus the reduced starts of an M = 2, w(I→I) = 0 system;
-    the growth rates from a batched leading_growth, one round per root index. """
+    the counts from count_unstable, root by root. """
     vals = torch.as_tensor(values, dtype=torch.float64)
     mf = build(vals, device)
     roots, ok = mf.fp_sweep(n_per_axis=n_per_axis, chunk=chunk)        # (B, K, M), (B, K)
@@ -472,18 +543,17 @@ def scan_cut(build: Callable[[torch.Tensor, str], object], values: Sequence[floa
             g = reduced_guesses(sys)
             if len(g):
                 per[b] = deduplicate(torch.cat([per[b], sys.fixed_points(guesses=g)]))
-    n_max = max((len(p) for p in per), default=0)
-    mu = [torch.full((len(p),), float("nan"), dtype=torch.float64) for p in per]
-    for j in range(n_max):
-        # round j: each system's j-th root, or its first as a placeholder whose result is dropped
-        m = torch.stack([p[j] if len(p) > j else (p[0] if len(p) else
-                         torch.zeros(mf.M, dtype=torch.float64)) for p in per]).to(device)
-        g = leading_growth(mf.state_map, mf.flatten_state(*mf.fp_state(m)), mf.dt, t_ms)
-        for b, p in enumerate(per):
-            if len(p) > j:
-                mu[b][j] = g[b]
-    return [dict(value=float(vals[b]), m=per[b], r=per[b] / mf.dt * 1e3, mu=mu[b])
-            for b in range(mf.B)]
+    out = []
+    for b, p in enumerate(per):
+        cs = [char_data(mf.select(b), m) for m in p]
+        o = dict(value=float(vals[b]), m=p, r=p / mf.dt * 1e3,
+                 n_unstable=torch.tensor([count_unstable(c) for c in cs], dtype=torch.long))
+        if leading:
+            lead = [leading_root(c) for c in cs]
+            o |= dict(mu=torch.tensor([x["mu"] for x in lead], dtype=torch.float64),
+                      omega=torch.tensor([x["omega"] for x in lead], dtype=torch.float64))
+        out.append(o)
+    return out
 
 
 def _single(build, value: float):
@@ -500,15 +570,13 @@ def _fixed_points_at(build, value: float, extra: torch.Tensor | None = None) -> 
     return sys.fixed_points(guesses=g)
 
 
-def _mode_at(build, value: float, m_near: torch.Tensor) -> dict:
-    """ The fixed point of the single system at `value` nearest m_near, with its leading mode
-    from ARPACK (CPU). k = 6, not 2: with two pairs close in modulus, k = 2 can converge on
-    the second (E1 at J = 500, beta = 1.6, dt = 0.1: test_stability). """
+def _char_at(build, value: float, m_near: torch.Tensor) -> tuple[dict, torch.Tensor]:
+    """ char_data of the fixed point of the single system at `value` that Newton reaches from
+    m_near (CPU), and that fixed point. """
     sys = _single(build, value)
-    m = min(_fixed_points_at(build, value, m_near), key=lambda r: float((r - m_near.cpu()).norm()))
-    o = leading_modes(sys.state_map, sys.flatten_state(*sys.fp_state(m)), sys.dt, k=6)
-    return dict(value=value, m=m, r=m / sys.dt * 1e3, mu=float(o["mu"][0]),
-                omega=float(o["omega"][0]), dt=sys.dt)
+    m = sys.fixed_points(method="newton", guesses=m_near.cpu().reshape(1, -1), tol=1e-15)
+    m = m[(m - m_near.cpu()).norm(dim=-1).argmin()]
+    return char_data(sys, m), m
 
 
 def _crossing_kind(omega: float, dt: float) -> str:
@@ -521,30 +589,68 @@ def _crossing_kind(omega: float, dt: float) -> str:
     return "hopf"                     # complex pair
 
 
+def crossing(build, value: float, omega: float, m_near: torch.Tensor, tol: float = 1e-10,
+             maxiter: int = 30, h: float | None = None) -> dict:
+    """ Where along a cut the eigenvalue e^{i omega dt} sits exactly on the unit circle: Newton
+    on f(v, omega) = det D(e^{-i omega dt}; v) = 0 (docs/characteristic_equation.md §6) from
+    (value, omega), the fixed point followed by Newton from m_near. A complex pair (Hopf) is
+    two real equations in (v, omega); a real root, omega dt = 0 (branch point) or pi (period
+    doubling), one in v, with omega held. df/dv is a central difference of step h (default
+    1e-5 max(1, |v|)), each side re-solving the fixed point; df/domega is exact. Stops when
+    the step is below tol, relative in v and in omega dt. Returns value, omega (rad/ms),
+    freq_hz, m and r (Hz) at the crossing, and the iterations used. """
+    v, m = float(value), m_near
+    dt = _single(build, v).dt
+    real = _crossing_kind(omega, dt) != "hopf"
+    for it in range(1, maxiter + 1):
+        c, m = _char_at(build, v, m)
+        s = torch.tensor([1j * omega * dt], dtype=torch.complex128)
+        f, df = char_det(c, s)
+        hv = h or 1e-5 * max(1.0, abs(v))
+        fp = char_det(_char_at(build, v + hv, m)[0], s)[0]
+        fm = char_det(_char_at(build, v - hv, m)[0], s)[0]
+        fv = complex((fp - fm) / (2 * hv))
+        f, fw = complex(f), complex(df) * 1j * dt              # d/domega = i dt d/ds
+        if real:
+            dv, dw = -f.real / fv.real, 0.0
+        else:
+            J = torch.tensor([[fv.real, fw.real], [fv.imag, fw.imag]], dtype=torch.float64)
+            dv, dw = torch.linalg.solve(J, -torch.tensor([f.real, f.imag], dtype=torch.float64)).tolist()
+        v, omega = v + dv, omega + dw
+        if abs(dv) < tol * max(1.0, abs(v)) and abs(dw) * dt < tol:
+            c, m = _char_at(build, v, m)
+            return dict(value=v, omega=abs(omega), freq_hz=abs(omega) / (2 * math.pi) * 1e3,
+                        m=m, r=m / dt * 1e3, iterations=it)
+    raise ValueError(f"crossing: no convergence from value {value}, omega {omega} in {maxiter} "
+                     f"iterations (last value {v}, omega {omega})")
+
+
 BIFURCATIONS = ("saddle-node", "hopf", "period-doubling", "branch-point")
 
 
 def find_bifurcations(scan: list[dict], build, tol: float = 0.01) -> list[dict]:
-    """ The local bifurcations of the fixed points along a scan_cut result, each bisected to
-    `tol` in the cut's value. One of BIFURCATIONS:
+    """ The local bifurcations of the fixed points along a scan_cut result. One of
+    BIFURCATIONS:
 
       saddle-node      the fixed-point count changes between neighbours (two fixed points
-                       merge and vanish); bisected on the count. Its real +1 eigenvalue is not
-                       reported again as a crossing.
+                       merge and vanish); bisected on the count to `tol` in the cut's value.
+                       Its real +1 eigenvalue is not reported again as a crossing.
       hopf             a complex pair crosses the unit circle: a cycle is born or dies.
       period-doubling  a real eigenvalue crosses -1.
       branch-point     a real eigenvalue crosses +1 with the count unchanged (transcritical,
                        or a pitchfork the grid did not resolve).
 
-    The last three are crossings: a fixed point's growth rate changes sign between neighbours
-    with equal counts (the fixed point followed by nearest neighbour), bisected with ARPACK on
-    single CPU systems, where the critical mode is isolated; the critical eigenvalue gives the
-    kind and the frequency.
+    The last three are crossings: a fixed point is stable at one neighbour and not at the next
+    (n_unstable 0 against > 0), with equal counts (the fixed point followed by nearest
+    neighbour). The critical mode is the leading root of the characteristic equation at the
+    unstable neighbour (leading_root), and `crossing` solves for where it sits on the unit
+    circle, by Newton from the bracket's midpoint; the result must fall inside the bracket,
+    else ValueError.
 
     Each is a dict with "kind", "value", and the bracket "lo"/"hi" from the scan; a saddle-node
     adds "counts" (before, after); a crossing adds "side" (where the fixed point is unstable,
-    "above"/"below" the value), "freq_hz", and "r" (Hz) and "mu" (1/ms) at the bisected
-    value. """
+    "above"/"below" the value), "freq_hz", "r" (Hz) and "mu" (1/ms, 0 by construction) at the
+    crossing. """
     out = []
     for a, b in zip(scan[:-1], scan[1:]):
         if len(a["m"]) != len(b["m"]):
@@ -558,22 +664,20 @@ def find_bifurcations(scan: list[dict], build, tol: float = 0.01) -> list[dict]:
             continue
         for i, m in enumerate(a["m"]):
             j = int(((b["m"] - m).norm(dim=-1)).argmin())
-            if (a["mu"][i] < 0) == (b["mu"][j] < 0):
+            un_a, un_b = bool(a["n_unstable"][i] > 0), bool(b["n_unstable"][j] > 0)
+            if un_a == un_b:
                 continue
-            flo, fhi = _mode_at(build, a["value"], m), _mode_at(build, b["value"], b["m"][j])
-            while fhi["value"] - flo["value"] > tol:
-                f = _mode_at(build, 0.5 * (flo["value"] + fhi["value"]), flo["m"])
-                if (f["mu"] < 0) == (flo["mu"] < 0):
-                    flo = f
-                else:
-                    fhi = f
-            crit = flo if abs(flo["mu"]) < abs(fhi["mu"]) else fhi
-            out.append(dict(kind=_crossing_kind(crit["omega"], crit["dt"]),
-                            value=0.5 * (flo["value"] + fhi["value"]),
+            u_val, u_m = (a["value"], m) if un_a else (b["value"], b["m"][j])
+            c, _ = _char_at(build, u_val, u_m)
+            lead = leading_root(c)
+            x = crossing(build, 0.5 * (a["value"] + b["value"]), lead["omega"], u_m)
+            if not a["value"] <= x["value"] <= b["value"]:
+                raise ValueError(f"crossing at {x['value']} left its bracket "
+                                 f"[{a['value']}, {b['value']}]")
+            out.append(dict(kind=_crossing_kind(x["omega"], c["dt"]), value=x["value"],
                             lo=a["value"], hi=b["value"],
-                            side="above" if fhi["mu"] > 0 else "below",
-                            freq_hz=abs(crit["omega"]) / (2 * math.pi) * 1e3,
-                            r=crit["r"], mu=crit["mu"]))
+                            side="above" if un_b else "below",
+                            freq_hz=x["freq_hz"], r=x["r"], mu=0.0))
     return out
 
 

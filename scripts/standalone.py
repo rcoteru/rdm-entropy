@@ -17,10 +17,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 from matplotlib.figure import Figure
-from scipy.sparse.linalg import ArpackNoConvergence
 
 import rdme.analysis as an
 import rdme.equations as eq
+import rdme.stability as stab
 from rdme.runs import cli
 from rdme.runs import figs as rf
 from rdme.setups import SYSTEMS as SETUPS
@@ -75,18 +75,14 @@ def compute(s, u: tuple) -> dict:
     t0 = time.time()
     if model == "mf":
         # fixed points (bracketing for E1; for E-I Newton from the physical box, plus the exact
-        # 1-D starts when w(I→I) = 0), and the leading mode of each one's Jacobian: ARPACK, or
-        # the growth rate alone by power iteration where the leading modes are too degenerate
-        # for it (growth rate mu < 0 is stable)
+        # 1-D starts when w(I→I) = 0), and the leading eigenvalue of each one, from the
+        # characteristic equation (stability.leading_root; growth rate mu < 0 is stable)
         roots = mf.fixed_points()
         mu, omega = (torch.zeros(len(roots), dtype=torch.float64),
                      torch.zeros(len(roots), dtype=torch.float64))
         for i, r in enumerate(roots):
-            try:
-                o = mf.leading_modes(r, k=2)
-                mu[i], omega[i] = o["mu"][0], o["omega"][0]
-            except ArpackNoConvergence:
-                mu[i], omega[i] = mf.leading_growth(r), float("nan")
+            o = stab.leading_root(stab.char_data(mf, r))
+            mu[i], omega[i] = o["mu"], o["omega"]
         print(f"{name}, mean field: Q = {mf.Q} age bins, {sum(steps)} steps.", flush=True)
         mf.trajectory(T=steps[0])
         out = {"traj": mf.entropy_trajectory(T=steps[1]),

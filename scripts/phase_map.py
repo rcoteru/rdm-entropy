@@ -4,16 +4,15 @@ through Schwalger 2017 Fig. 5.
 Mean field only, at one dt: exploration, not converged numbers.
 
 Per cell: the aggregate entropy production and rate, averaged over whole cycles of r_E, the
-peak r_E, and the attractor class; and, from fixed_points.py (run it first, at the same dt,
-hazard and n_grid), whether the cell has a stable fixed point, whose boundary is the Hopf line
-(a saddle-node where the fixed-point count changes instead). The 1-D cuts of sweep.py are drawn
+peak r_E, and the attractor class; and, on the same batches with no run needed (stability.
+scan_cut), whether the cell has a stable fixed point, whose boundary is the Hopf line (a
+saddle-node where the fixed-point count changes instead). The 1-D cuts of sweep.py are drawn
 on the maps.
 
 Cells next to the Hopf line relax too slowly to reach their attractor within the run (their
 growth rate goes to zero there): they are classed by stability.resolve_settling, and hatched on
 the sigma and rate panels, whose numbers there are averages over a transient.
 
-    uv run scripts/fixed_points.py run --cut f3det.E.J --n-grid 41
     uv run scripts/phase_map.py run --map f3det.E.J --n-grid 41
     uv run scripts/phase_map.py plot --map f3det.E.J --n-grid 41
 
@@ -88,16 +87,19 @@ def units(s) -> list[range]:
 # ── Simulation ────────────────────────────────────────────────────────────────
 
 def compute(s, cells: range) -> dict:
-    """ One tile: the run of each cell. """
+    """ One tile: the run of each cell, and its fixed points. """
     setup = SETUPS[s.system]
     mf = setup.cut_batch(s.map, torch.arange(cells.start, cells.stop), s.n_grid, dt=s.dt,
                          hazard=s.hazard, device=s.device, ic=s.ic, tol=s.tol)
+    build = lambda v, device: setup.cut_batch(s.map, v, s.n_grid, dt=s.dt, hazard=s.hazard,
+                                              device=device, tol=s.tol)
     mf.trajectory(T=eq.n_steps(s.t_equi, s.dt, name="t_equi"), pb=False)
     tr = mf.entropy_trajectory(T=eq.n_steps(s.t_meas, s.dt, name="t_meas"), pb=False)
     r, sg = an.per_second(tr, s.dt)
     M = len(setup.pops)
     out = an.cycle_summary(r, sg, s.dt)
     out["attractor"] = stab.classify_attractor(r[..., :M])
+    out["scan"] = stab.scan_cut(build, list(cells), device=s.device)
     print(f"  cells {cells.start}..{cells.stop - 1}: Q = {mf.Q}", flush=True)
     return out
 
@@ -116,9 +118,8 @@ def plot(s, d: dict) -> None:
     img = lambda v: v.reshape(shape).numpy()
     ext = (xs[0] - (xs[1] - xs[0]) / 2, xs[-1] + (xs[1] - xs[0]) / 2,
            ys[0] - (ys[1] - ys[0]) / 2, ys[-1] + (ys[1] - ys[0]) / 2)
-    scan = cli.find(Path(__file__).with_name("fixed_points.py"), system=s.system, cut=s.map, dt=s.dt,
-                    hazard=s.hazard, n_grid=s.n_grid)["scan"]
-    has_stable = torch.tensor([bool((x["mu"] < 0).any()) for x in scan])
+    scan = d["scan"]
+    has_stable = torch.tensor([bool((x["n_unstable"] == 0).any()) for x in scan])
     stable = img(has_stable.double())
     n_fp = img(torch.tensor([len(x["m"]) for x in scan], dtype=torch.float64))
     classes = stab.resolve_settling(d["attractor"], has_stable, d["amp_ratio"])

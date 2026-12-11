@@ -5,15 +5,14 @@ see standalone.py).
 
 Per value of the cut, at one dt (exploration, not a converged number: no dt check): the rate
 (mean, and its range over the cycle) and the entropy production per population and for the
-aggregate, averaged over whole cycles of r_E, and the attractor class. On the same cut, from
-fixed_points.py (run it first, at the same dt and hazard): every fixed point, its leading
-growth rate mu, and the bifurcations.
+aggregate, averaged over whole cycles of r_E, and the attractor class. On the same batches, no
+run needed: every fixed point and its leading eigenvalue (stability.scan_cut), and, once
+every tile is in, the bifurcations between them (stability.find_bifurcations, seconds).
 
 Values next to the Hopf point relax too slowly to reach their attractor within the run: they
 are classed by stability.resolve_settling, and hatched on the rate and sigma rows, whose
 numbers there are averages over a transient.
 
-    uv run scripts/fixed_points.py run --cut f3det.J
     uv run scripts/sweep.py run --sweep f3det.J
     uv run scripts/sweep.py plot --sweep f3det.J
 
@@ -62,6 +61,13 @@ def cut(s):
     return setup, sw, {k: v for k, v in setup.coords(sw.at, sw.chart).items() if k != sw.axis}
 
 
+def build(s):
+    """ The sweep's batch at values v, as the runs build it, for stability.scan_cut and
+    find_bifurcations. """
+    return lambda v, device: SETUPS[s.system].cut_batch(s.sweep, v, dt=s.dt, hazard=s.hazard,
+                                                        device=device, tol=s.tol)
+
+
 def units(s) -> list[range]:
     return chunks.tiles(cut(s)[1].n, s.tile)
 
@@ -69,7 +75,7 @@ def units(s) -> list[range]:
 # ── Simulation ────────────────────────────────────────────────────────────────
 
 def compute(s, idx: range) -> dict:
-    """ One tile of the cut: the run at each value. """
+    """ One tile of the cut: the run at each value, and its fixed points. """
     setup, sw, _ = cut(s)
     M = len(setup.pops)
     values = sw.values()[idx.start:idx.stop]
@@ -81,9 +87,15 @@ def compute(s, idx: range) -> dict:
     out = an.cycle_summary(r, sg, s.dt)
     out |= {"values": values, "Q": torch.full((len(values),), mf.Q),
             "attractor": stab.classify_attractor(r[..., :M]),
-            "r_show": r[:, -eq.n_steps(s.t_show, s.dt, name="t_show"):, 0].float()}
+            "r_show": r[:, -eq.n_steps(s.t_show, s.dt, name="t_show"):, 0].float(),
+            "scan": stab.scan_cut(build(s), values.tolist(), device=s.device, leading=True)}
     print(f"  values {idx.start}..{idx.stop - 1}: Q = {mf.Q}", flush=True)
     return out
+
+
+def post(s, data: dict) -> dict:
+    """ The bifurcations, which need the whole cut. """
+    return data | {"bifs": stab.find_bifurcations(data["scan"], build(s))}
 
 
 # ── Analysis & Plot ───────────────────────────────────────────────────────────
@@ -111,10 +123,19 @@ def plot(s, ref: dict) -> None:
                if CUT.lo <= c[CUT.axis] <= CUT.hi}
     label = setup.axes[CUT.axis].label
     pops = POPS + (("tot",) if len(POPS) > 1 else ())
-    fp = cli.find(Path(__file__).with_name("fixed_points.py"), system=s.system, cut=s.sweep, dt=s.dt,
-                  hazard=s.hazard)
+    fp = ref
+    print(f"\n=== {s.system} {s.sweep}: fixed-point counts {sorted({len(x['m']) for x in fp['scan']})}"
+          ", bifurcations")
+    for b in fp["bifs"]:
+        if b["kind"] == "saddle-node":
+            extra = f"{b['counts'][0]} -> {b['counts'][1]} fixed points"
+        else:
+            rates = " ".join(f"r_{p} {float(r):.3f}" for p, r in zip(POPS, b["r"]))
+            extra = (f"unstable {b['side']}; {b['freq_hz']:.3f} Hz "
+                     f"(period {1e3 / max(b['freq_hz'], 1e-12):.3f} ms); {rates} Hz")
+        print(f"  {CUT.axis} = {b['value']:.4f} in [{b['lo']:g}, {b['hi']:g}]: {b['kind']}, {extra}")
     x = ref["values"].numpy()
-    stable = torch.tensor([bool((sc["mu"] < 0).any()) for sc in fp["scan"]])
+    stable = torch.tensor([bool((sc["n_unstable"] == 0).any()) for sc in fp["scan"]])
     classes = stab.resolve_settling(ref["attractor"], stable, ref["amp_ratio"])
     edges = np.concatenate([[x[0]], (x[1:] + x[:-1]) / 2, [x[-1]]])
 
@@ -151,7 +172,7 @@ def plot(s, ref: dict) -> None:
     ax.set_yscale("symlog", linthresh=0.1)
     ax.set_ylabel("σ (nats / neuron / s)")
 
-    # fixed points: leading growth rate
+    # fixed points: leading eigenvalue's growth rate
     ax = axs[3]
     for sc in fp["scan"]:
         for mu in sc["mu"]:
@@ -195,4 +216,4 @@ def plot(s, ref: dict) -> None:
 
 
 if __name__ == "__main__":
-    cli.main(__file__, DEFAULTS, units=units, compute=compute, plot=plot)
+    cli.main(__file__, DEFAULTS, units=units, compute=compute, plot=plot, post=post)

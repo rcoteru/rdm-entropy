@@ -434,7 +434,8 @@ class RDMNetwork:
         sign change of the exact 1-D reduction. Elsewhere it finds whatever the basins reach,
         so a root missing from its output is not proof that none exists.
 
-        Roots come back unclassified -- pass each to leading_modes or leading_growth. In
+        Roots come back unclassified -- pass each to stability.char_data, then count_unstable or
+        leading_root. In
         overlaps, not rates. """
         assert self.B is None, "fixed_points is per system: use fp_sweep, or select(b)"
         if method == 'auto':
@@ -528,21 +529,6 @@ class RDMNetwork:
         _, p_new, S_new, z_new = eq.advance(p, S, z, I, fprobs, self.alpha_m, self.blocked,
                                             self.alpha_s, self.dt)
         return self.flatten_state(p_new, S_new, z_new)
-
-    def leading_modes(self, m: torch.Tensor, **kwargs) -> dict:
-        """ The leading modes (mu in 1/ms, omega in rad/ms, warm start v) at the fixed point
-        with overlaps m, for one system: stability.leading_modes (ARPACK; CPU). """
-        assert self.B is None, "leading_modes is per system: select(b) first"
-        return stab.leading_modes(self.state_map, self.flatten_state(*self.fp_state(m)),
-                                  self.dt, **kwargs)
-
-    def leading_growth(self, m: torch.Tensor, t_ms: float = 1000.0, **kwargs) -> torch.Tensor:
-        """ The leading growth rate (1/ms) at the fixed points with overlaps m (*b, M), one per
-        system: stability.leading_growth (power iteration; batches on the GPU). Works where the
-        leading modes are too degenerate for ARPACK. """
-        m = torch.as_tensor(m, device=self.device, dtype=self.dtype)
-        return stab.leading_growth(self.state_map, self.flatten_state(*self.fp_state(m)),
-                                   self.dt, t_ms, **kwargs)
 
     # Dynamics
     # ~~~~~~~~

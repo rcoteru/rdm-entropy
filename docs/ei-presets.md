@@ -188,51 +188,41 @@ per question. The stationary closed forms and the overlap map F are in `rdme.equ
 |---|---|---|
 | fixed points of one system | `RDMNetwork.fixed_points()`: Newton from a lattice over the physical box [0, dt/t_abs]^M, plus the exact 1-D starts (`reduced_guesses`) for M = 2 with w(I→I) = 0; bracketing over [0, dt/t_abs] for M = 1 (201 points: 1.25 Hz apart at t_abs = 4 ms) | CPU |
 | fixed points of a batch | `RDMNetwork.fp_sweep(chunk=...)`: Newton in chunks of 256 rows (`NEWTON_CHUNK`; one chunk of all rows is ~7× slower, since every row waits for the slowest), halved on out-of-memory (`run_chunked`) | GPU |
-| leading modes: μ, frequency | `RDMNetwork.leading_modes(m)` / `stability.leading_modes`, ARPACK | CPU |
-| growth rate where ARPACK fails | `RDMNetwork.leading_growth(m)` / `stability.leading_growth`, power iteration, one system or a batch | GPU for batches |
-| bifurcations along a cut | `scan_cut` (batched fixed points + growth rates) and `find_bifurcations` (Hopf, period-doubling and branch points bisected with ARPACK; saddle-nodes on the count) | GPU, then CPU |
+| stable or not: number of unstable eigenvalues | `count_unstable(char_data(mf, m))`, argument principle on the characteristic equation | GPU |
+| leading eigenvalue: μ, frequency | `leading_root(char_data(mf, m))` | GPU |
+| bifurcations along a cut | `scan_cut` (batched fixed points + unstable counts, `leading=True` for μ and ω too) and `find_bifurcations` (Hopf, period-doubling and branch points by Newton on the characteristic equation; saddle-nodes bisected on the count) | GPU, then CPU |
 | branch diagram, M = 1 | `branch_scan` | CPU |
 | which attractor a run reaches | `classify_attractor` on batched runs | GPU (the runs) |
 | full spectrum | `jacobian_eigvals`: the dense oracle, for tests only | CPU |
 
-**Devices** (measured on an RTX 4070 SUPER, E–I state D ≈ 8900):
+**Devices** (RTX 4070 SUPER, dt = 0.1):
 
 | operation | CPU | GPU |
 |---|---|---|
-| single-system JVP (ARPACK steps) | 0.22 ms | 0.44 ms |
-| batched JVP, 81 systems | 2.2 ms | 0.43 ms |
-| batched Newton, 81 × 36 starts | 78 s | ~1 s (27 × 36: 0.4 s, 0.66 GiB) |
+| batched Newton, 81 × 36 starts (E–I) | 78 s | ~1 s (27 × 36: 0.4 s, 0.66 GiB) |
+| `count_unstable`, one fixed point (E1 / E–I) | 270 / 650 ms | 20 / 35 ms |
+| `leading_root`, one fixed point (E1 / E–I) | 2.2 / 11 s | 0.4 / 0.5 s |
 
-**Timings.** The whole bifurcation scan of the Fig. 5 cut (81 values, the bisection to 0.01) now
-takes 49 s, against about 2 h with dense spectra.
+**The characteristic equation** (2026-12-11, `docs/characteristic_equation.md`): the eigenvalues
+of the linearized one-step map as the roots of an M × M determinant det D(z), O(Q·M) per
+evaluation, found one by one by Newton and counted exactly by the argument principle, so
+degenerate leading modes are no harder than isolated ones. `find_bifurcations` locates each
+crossing by Newton in (value, ω) (`crossing`): 5 s on f3det.J, against 466 s with the ARPACK
+bisection it replaced. Checked against the dense spectrum (`tests/test_stability.py`) and, before
+ARPACK was removed, against it to ~1e-12 /ms on E1 f3det.J and Fig. 5.
 
-- **`leading_modes`** gives the leading eigenvalues of the linearized one-step map,
-  matrix-free.
-  - Returns μ = ln|λ|/dt (1/ms), ω = arg λ/dt, and a warm start `v`.
-  - Checked against the dense spectrum (`tests/test_stability.py`).
-  - **k stays small:** below the few isolated leading modes sits a band of about Q
-    near-degenerate eigenvalues, and k = 6 already reaches into it.
-  - **tol is explicit:** ARPACK's default tolerance (machine precision) caused the stalls.
-- **Where ARPACK fails.** Deep on the stable side the leading modes are nearly degenerate in
-  modulus (two pairs within about 1e−4 /ms, more just below). ARPACK fails there at any k, ncv
-  or tol, and `ArpackNoConvergence` means *unresolved*, not *stable*.
-- **`leading_growth`** takes over there.
-  - Power iteration; μ is the least-squares slope of the cumulative log norm. The rate
-    converges where no eigenvector does. No frequency.
-  - Within 2e−5 /ms of ARPACK where ARPACK converges, and within 5e−4 of the dense spectrum at
-    a degenerate point.
-- **Tried and dropped:**
-  - ARPACK on the propagator Jᵖ: slower at every p.
-  - Dense fallbacks: replaced by `leading_growth`.
-- **The real fix for degenerate spectra** is root-finding on the characteristic equation
-  det(I − W·Ĝ(z)) = 0, mode by mode. Not done.
+- **Removed 2026-12-11:** ARPACK (`leading_modes`) and power iteration (`leading_growth`). Below
+  the few isolated leading modes sits a band of about Q near-degenerate eigenvalues, and deep on
+  the stable side the leading modes are degenerate in modulus (two pairs within about 1e−4 /ms):
+  ARPACK failed there at any k, ncv or tol, took 12k–603k matvecs per solve near the f3det.J
+  Hopf, and twice latched onto the wrong mode; power iteration gave only a rate, to 5e−4.
 
 ## Scripts
 
 | script | what it does |
 |---|---|
 | `scripts/standalone.py` | one system (`SYSTEM = "E1"` or `"EI"`) and one preset, mean field against spins: conventions table per population, rate and σ against time, the attractor in (r_E, r_I) with the fixed points, age distributions |
-| `scripts/EI_bifurcations.py` | the bifurcations along w(E→I), via `stability.scan_cut` and `find_bifurcations` |
+| `scripts/sweep.py`, `--system EI --sweep f5.w_EI` | runs along w(E→I), with the fixed points and bifurcations (`stability.scan_cut`, `find_bifurcations`) |
 | `scripts/sigma_order.py`, `SYSTEM = "EI"` | dt-order of the oscillating presets; tables and phase profiles in `scripts/figures/sigma_order/EI/` |
 
 ## Open
@@ -242,7 +232,6 @@ takes 49 s, against about 2 h with dense spectra.
 - Why (delta synapses) the spin σ at Fig. 5 (`f5`) is about 100× that of the collapsed single population.
 - Whether the E_inh = 15 Hopf is subcritical (needs a continuation of the cycle branch).
 - The H_rev threshold for the paper (5 % here).
-- The characteristic equation, for spectra where the leading modes are degenerate.
 - The cut between the second Hopf (~291) and 700: not run.
-- `find_bifurcations` bisects on single ARPACK solves, which twice latched onto a wrong
-  mode on E1 (2026-12-02); `leading_growth` would be the safer sign test.
+- `find_bifurcations` takes the crossing brackets from `scan_cut`'s stable/unstable counts at
+  the scan values; a mode that crosses twice between two of them is not seen.
