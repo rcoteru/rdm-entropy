@@ -8,7 +8,7 @@ import pytest
 import torch
 
 import rdme.equations as eq
-from rdme.mean_field import RDMIsingModel
+from rdme.setups import RDMIsingModel
 
 T_ABS, U_R, TAU = 1.0, -2.0, 3.0
 DTS = [1.0, 0.5, 0.25, 0.2, 0.125, 0.1, 0.05]

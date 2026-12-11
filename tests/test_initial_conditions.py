@@ -8,8 +8,7 @@ import torch
 
 import conftest
 import rdme.equations as eq
-from rdme.mean_field import RDMIsingModel
-from rdme.spin_model import SpinIsingModel
+from rdme.setups import RDMIsingModel, SpinIsingModel
 
 Q = 300
 

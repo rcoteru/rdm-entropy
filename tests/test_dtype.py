@@ -5,8 +5,7 @@ accumulators. """
 import torch
 
 from conftest import S1, WC
-from rdme.mean_field import RDMIsingModelPoints, RDMWilsonCowan, RDMWilsonCowanPoints
-from rdme.spin_model import SpinIsingModel
+from rdme.setups import RDMIsingModelPoints, RDMWilsonCowan, RDMWilsonCowanPoints, SpinIsingModel
 
 
 def _run(global_dtype):
@@ -52,7 +51,8 @@ def test_ising_points_on_a_flattened_grid_come_back_on_its_axes():
     the systems the grid's cells name, one at a time on the batch's age grid, and returns them
     on the (J, E) axes. """
     import torch
-    from rdme.mean_field import RDMIsingModel, flatten_param_grid
+    from rdme.mean_field import flatten_param_grid
+    from rdme.setups import RDMIsingModel
     kw = dict(beta=6.0, theta=0.5, tau_m=15.0, u_r=-15.0, dt=0.2,
               hazard="poisson_cloglog")
     J, E = torch.tensor([1.0, 17.0]), torch.tensor([0.0, 0.3])

@@ -8,7 +8,7 @@ import pytest
 import torch
 
 import rdme.hazards as hzd
-from rdme.mean_field import RDMIsingModel
+from rdme.setups import RDMIsingModel
 
 
 @pytest.mark.parametrize("delta", [-0.3, 0.1, 0.7])

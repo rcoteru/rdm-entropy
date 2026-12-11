@@ -9,7 +9,7 @@ import torch
 
 import rdme.stability as stab
 from conftest import SETTLED
-from rdme.mean_field import RDMIsingModelPoints, RDMWilsonCowan, RDMWilsonCowanPoints
+from rdme.setups import RDMIsingModelPoints, RDMWilsonCowan, RDMWilsonCowanPoints
 
 # The Schwalger 2017 Fig. 5 neuron, identical for E and I; dt = 0.2 keeps Q ~ 1000
 FIG5 = dict(beta_E=0.4, beta_I=0.4, theta_E=15.0, theta_I=15.0, tau_m_E=20.0, tau_m_I=20.0,

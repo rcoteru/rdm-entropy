@@ -7,12 +7,8 @@ import torch
 
 import rdme.equations as eq
 from conftest import SETTLED, WC
-from rdme.mean_field import (
-    RDMIsingModel,
-    RDMNetwork,
-    RDMWilsonCowan,
-    RDMWilsonCowanPoints,
-)
+from rdme.mean_field import RDMNetwork
+from rdme.setups import RDMIsingModel, RDMWilsonCowan, RDMWilsonCowanPoints
 
 
 @pytest.mark.parametrize("n_abs", [0, 3])

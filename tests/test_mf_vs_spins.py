@@ -12,8 +12,7 @@ import rdme.equations as eq
 
 import conftest
 import rdme.analysis as an
-from rdme.mean_field import RDMIsingModel
-from rdme.spin_model import SpinIsingModel
+from rdme.setups import RDMIsingModel, SpinIsingModel
 
 DT = 0.25
 S1 = conftest.S1 | dict(hazard="poisson_cloglog", dt=DT)

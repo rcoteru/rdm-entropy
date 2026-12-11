@@ -3,7 +3,7 @@
 import pytest
 
 from conftest import HAZ_DT, WC
-from rdme.mean_field import RDMWilsonCowan
+from rdme.setups import RDMWilsonCowan
 
 
 @pytest.mark.parametrize("hazard,dt", HAZ_DT)

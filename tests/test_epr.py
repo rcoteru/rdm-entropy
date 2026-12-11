@@ -13,7 +13,7 @@ from rdme.epr import (
     compute_reverse_synaptic_term,
     poisson_reference_entropy,
 )
-from rdme.mean_field import RDMIsingModel, RDMWilsonCowan, RDMWilsonCowanPoints
+from rdme.setups import RDMIsingModel, RDMWilsonCowan, RDMWilsonCowanPoints
 
 
 @pytest.mark.parametrize("hazard,dt", HAZ_DT)

@@ -8,7 +8,7 @@ import rdme.equations as eq
 import rdme.hazards as hzd
 from conftest import S1
 from rdme import epr
-from rdme.mean_field import RDMIsingModel
+from rdme.setups import RDMIsingModel
 
 TOL = 1e-2
 

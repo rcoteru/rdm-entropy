@@ -11,8 +11,7 @@ import rdme.epr as epr
 import rdme.equations as eq
 import rdme.hazards as hzd
 from conftest import S1
-from rdme.mean_field import RDMIsingModel
-from rdme.spin_model import SpinIsingModel
+from rdme.setups import RDMIsingModel, SpinIsingModel
 
 HZ = "poisson_cloglog"
 
