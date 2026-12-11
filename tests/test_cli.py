@@ -140,13 +140,3 @@ def test_list(script, capsys):
     main("list")
     out = capsys.readouterr().out
     assert "E1 preset:" in out and "f3det.J.cycle" in out and "f5.w_EI.onset" in out
-
-
-def test_bench_saves_nothing(script, capsys):
-    main, log, _, cache = script
-    main.pause[0] = 0.3                             # long enough to be sampled
-    main("bench", "--task", "1", "--ntasks", "2")
-    assert log == [range(3, 6)] and not cache.exists()
-    line = capsys.readouterr().out
-    assert "cpu float64" in line and "points 3" in line and "points/s" in line
-

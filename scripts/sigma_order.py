@@ -50,11 +50,6 @@ REM_TOL = 0.05              # H_rev remainder above this fraction of r_mean ln 2
 KEYS = ("m", "sigma", "H_fwd", "H_rev", "m_tot", "sigma_tot", "H_fwd_tot", "H_rev_tot")
 
 
-def options(p):
-    p.add_argument("--t-equi", type=float, help="ms (default: the system's, RUNS)")
-    p.add_argument("--t-meas", type=float, help="ms (default: the system's, RUNS)")
-
-
 def units(s) -> list[tuple]:
     """ One run per (point, dt). """
     return [(name, dt) for name in s.preset for dt in s.dts]
@@ -189,4 +184,4 @@ def plot(cfg, data: dict) -> None:
 
 
 if __name__ == "__main__":
-    cli.main(__file__, DEFAULTS, units=units, compute=compute, plot=plot, options=options)
+    cli.main(__file__, DEFAULTS, units=units, compute=compute, plot=plot)

@@ -41,11 +41,6 @@ OBS  = {"sigma": "σ (nats / neuron / s)", "r_mean": "mean r (Hz)", "r_max": "ma
         "period": "period (ms)"}
 
 
-def options(p):
-    p.add_argument("--t-equi", type=float, default=DEFAULTS["t_equi"], help="ms")
-    p.add_argument("--t-meas", type=float, default=DEFAULTS["t_meas"], help="ms")
-
-
 def units(s) -> list[tuple]:
     """ One run per (point, hazard, dt). """
     return [(name, hazard, dt) for name in s.preset for hazard in s.hazards for dt in s.dts]
@@ -166,4 +161,4 @@ def plot(s, data: dict) -> None:
 
 
 if __name__ == "__main__":
-    cli.main(__file__, DEFAULTS, units=units, compute=compute, plot=plot, options=options)
+    cli.main(__file__, DEFAULTS, units=units, compute=compute, plot=plot)

@@ -61,8 +61,6 @@ show    = False     # open the figures at the end; they are saved either way
 
 def options(p):
     p.add_argument("--n-grid", type=int, default=DEFAULTS["n_grid"], help="cells per axis")
-    p.add_argument("--t-equi", type=float, default=DEFAULTS["t_equi"], help="ms")
-    p.add_argument("--t-meas", type=float, default=DEFAULTS["t_meas"], help="ms")
 
 
 # ── The map ───────────────────────────────────────────────────────────────────

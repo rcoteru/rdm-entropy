@@ -44,8 +44,6 @@ N_BLOCKS  = 50     # blocks of T_MEAS for the error bar of the spin sigma and r_
 def options(p):
     p.add_argument("--N", type=int, nargs="+", default=DEFAULTS["N"], help="spins")
     p.add_argument("--seeds", type=int, nargs="+", default=DEFAULTS["seeds"])
-    p.add_argument("--t-equi", type=float, default=DEFAULTS["t_equi"], help="ms")
-    p.add_argument("--t-meas", type=float, default=DEFAULTS["t_meas"], help="ms")
 
 
 def units(s) -> list[tuple]:

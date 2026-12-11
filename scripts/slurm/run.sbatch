@@ -6,7 +6,6 @@
 #
 #   sbatch --array=0-15 scripts/slurm/run.sbatch scripts/phase_map.py run --system E1 \
 #       --map f3det.E.J --dt 0.05 --n-grid 81
-#   sbatch scripts/slurm/run.sbatch scripts/phase_map.py bench --tile 64
 #
 # then plot (anywhere the cache is) with the same options: scripts/phase_map.py plot ...
 #

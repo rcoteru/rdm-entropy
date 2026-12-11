@@ -55,11 +55,6 @@ DEFAULTS = dict(
 show = False   # open the figures at the end; they are saved either way
 
 
-def options(p):
-    p.add_argument("--t-equi", type=float, default=DEFAULTS["t_equi"], help="ms")
-    p.add_argument("--t-meas", type=float, default=DEFAULTS["t_meas"], help="ms")
-
-
 # ── The cut ───────────────────────────────────────────────────────────────────
 
 def cut(s):
@@ -202,4 +197,4 @@ def plot(s, ref: dict) -> None:
 
 
 if __name__ == "__main__":
-    cli.main(__file__, DEFAULTS, units=units, compute=compute, plot=plot, options=options)
+    cli.main(__file__, DEFAULTS, units=units, compute=compute, plot=plot)

@@ -5,7 +5,6 @@ units, a function that computes one unit and its plot, and calls main():
   run     this task's share of the units, one part file each; merges once every part exists
   merge   assembles the parts into the cache file
   plot    loads the cache file (merging first if every part exists) and plots
-  bench   times one unit of this task's share and saves nothing
 
 The settings are the script's defaults updated by the options; they pick the cache file (by
 their hash) and are saved in it and in every part. --task, --ntasks and --device say where the
@@ -15,12 +14,8 @@ GPU run plotted on a CPU, find the same file. """
 from __future__ import annotations
 
 import argparse
-import gc
 import os
 import sys
-import threading
-import time
-from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -37,6 +32,8 @@ SHARED = {
     "device": dict(help="cpu or cuda; not part of the settings"),
     "tile":   dict(type=int, help="points per unit; a batch shares one age grid, so this "
                                   "is part of the settings"),
+    "t_equi": dict(type=float, help="ms of equilibration"),
+    "t_meas": dict(type=float, help="ms measured"),
 }
 # what a script selects from rdme.setups, and where: the names of a system
 SELECT = {"map": lambda s: list(s.maps), "sweep": lambda s: list(s.sweeps),
@@ -65,7 +62,7 @@ def parser(defaults: dict, options: Callable[[argparse.ArgumentParser], None] | 
                             help="points of the system, names from `list`")
     for k, kw in SHARED.items():
         if k in d:
-            common.add_argument(f"--{k}", default=d[k], **kw)
+            common.add_argument(f"--{k.replace('_', '-')}", default=d[k], **kw)
     common.add_argument("--task", type=int, default=_env("SLURM_ARRAY_TASK_ID", 0),
                         help="this process's index, 0..ntasks-1 (default: the array task)")
     common.add_argument("--ntasks", type=int, default=_env("SLURM_ARRAY_TASK_COUNT", 1),
@@ -79,8 +76,7 @@ def parser(defaults: dict, options: Callable[[argparse.ArgumentParser], None] | 
     sub.add_parser("list", help="the names available")
     helps = {"run": "compute this task's share; merge once every part exists",
              "merge": "assemble the parts into the cache file",
-             "plot": "plot the cache file",
-             "bench": "time one unit of this task's share, saving nothing"}
+             "plot": "plot the cache file"}
     for cmd, h in helps.items():
         s = sub.add_parser(cmd, parents=[common], help=h,
                            formatter_class=argparse.ArgumentDefaultsHelpFormatter)
@@ -124,43 +120,9 @@ def cache_file(file: str | Path, s: SimpleNamespace) -> Path:
                           root=chunks.cache_root(Path(file).resolve().parents[1] / "cache"))
 
 
-def _sample(stop: threading.Event, seen: Counter) -> None:
-    """ Until `stop`, at intervals growing from 0.1 s to 4 s, add up the bytes of the live
-    floating-point tensors by device and dtype: what a computation holds, read off its tensors
-    without intercepting it. """
-    every = 0.1
-    while not stop.wait(every):
-        for o in gc.get_objects():
-            if (issubclass(type(o), torch.Tensor) and o.is_floating_point()
-                    and o.device.type != "meta"):
-                seen[(o.device.type, str(o.dtype).removeprefix("torch."))] += \
-                    o.numel() * o.element_size()
-        every = min(2 * every, 4.0)
-
-
 def _threads() -> None:
     if os.environ.get("SLURM_CPUS_PER_TASK"):
         torch.set_num_threads(int(os.environ["SLURM_CPUS_PER_TASK"]))
-
-
-def bench(compute: Callable, s: SimpleNamespace, u) -> None:
-    """ Time compute(s, u), saving nothing; the device and dtype are read off the tensors it
-    holds (sampled, as shares of their memory). """
-    seen, stop = Counter(), threading.Event()
-    th = threading.Thread(target=_sample, args=(stop, seen), daemon=True)
-    t0 = time.perf_counter()
-    th.start()
-    compute(s, u)
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
-    sec = time.perf_counter() - t0
-    stop.set()
-    th.join()
-    tot = sum(seen.values()) or 1
-    kinds = ", ".join(f"{dev} {dt} {c / tot:.0%}" for (dev, dt), c in seen.most_common())
-    pts = len(u) if isinstance(u, range) else 1
-    print(f"bench {chunks.label(u)}: tensors (share of memory) {kinds or 'none seen'}; threads "
-          f"{torch.get_num_threads()}; points {pts}; {sec:.2f} s; {pts / sec:.4g} points/s")
 
 
 def main(file: str, defaults: dict, *, units: Callable, compute: Callable, plot: Callable,
@@ -184,13 +146,7 @@ def main(file: str, defaults: dict, *, units: Callable, compute: Callable, plot:
     path = lambda u: chunks.part(out, u)
     merge = lambda: chunks.merge(us, path, out, post and (lambda d: post(s, d)))
 
-    if a.cmd == "bench":
-        mine = us[s.task::s.ntasks]
-        if not mine:
-            sys.exit(f"task {s.task} of {s.ntasks} has no units")
-        _threads()
-        bench(compute, s, mine[0])
-    elif a.cmd == "run":
+    if a.cmd == "run":
         if out.exists() and not a.overwrite:
             print(f"{out} exists: nothing to run.")
             return
