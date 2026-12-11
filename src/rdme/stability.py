@@ -486,47 +486,6 @@ def scan_cut(build: Callable[[torch.Tensor, str], object], values: Sequence[floa
             for b in range(mf.B)]
 
 
-def branch_scan(mf,                                   # a batched RDMNetwork, M = 1
-                axis: torch.Tensor,                   # (B,) the swept parameter
-                idx: torch.Tensor | None = None,      # which batch elements, default all
-                n_grid: int = 401,
-                n_lead: int = 4) -> dict[str, torch.Tensor]:
-    """ Every fixed point of every selected batch element, with its leading eigenvalues: a
-    branch diagram for an M = 1 sweep (plots.sweep_summary's `fp`).
-
-    Returns flat tensors, one entry per (element, root) pair rather than per element: the
-    number of roots varies along the axis, which is the whole point of a branch diagram, so
-    the axis value is carried alongside as "x" rather than implied by position. "lead" holds
-    the n_lead leading eigenvalues of the one-step map (leading_modes) and "rho" the largest
-    modulus; where ARPACK cannot separate the leading modes, "lead" is nan and "rho" comes from
-    leading_growth.
-
-    M = 1 only. The bracketing scan over [0, 1] is then exhaustive up to its resolution, so it
-    picks up unstable branches that Newton would only reach from a narrow basin -- and it is
-    the unstable branch that says where the attractor went. """
-    if idx is None:
-        idx = torch.arange(mf.B)
-
-    x, m_star, rho, lead = [], [], [], []
-    for b in idx:
-        sys = mf.select(int(b))
-        for r in sys.fixed_points(method='bracket', n_grid=n_grid):
-            try:
-                o = sys.leading_modes(r, k=n_lead)
-                ev = torch.polar(torch.exp(o["mu"] * sys.dt), o["omega"] * sys.dt)
-                rh = ev.abs().max()
-            except ArpackNoConvergence:
-                ev = torch.full((n_lead,), complex("nan"), dtype=torch.complex128)
-                rh = torch.exp(sys.leading_growth(r) * sys.dt)
-            x.append(axis[b])
-            m_star.append(r[0])
-            rho.append(rh)
-            lead.append(ev)
-
-    return {"x": torch.stack(x), "m_star": torch.stack(m_star),
-            "rho": torch.stack(rho), "lead": torch.stack(lead)}
-
-
 def _single(build, value: float):
     """ The single system at `value` of a cut, on the CPU. """
     return build(torch.tensor([value], dtype=torch.float64), "cpu").select(0)

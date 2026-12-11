@@ -232,14 +232,6 @@ def hazard_clamp(dtype: torch.dtype) -> float:
 # age grid quoted in bins -- which is why every one of them takes dt and why changing dt changes
 # nothing physical as long as it goes through these.
 
-def synaptic_kernel(Q, tau_m, delta):
-    """ Synaptic kernel for the model.
-    Normalized exponential kernel with time constant tau_m,
-    evaluated at integer multiples of delta."""
-    t = torch.arange(0, Q)
-    return torch.exp(-t*delta/tau_m)/tau_m*delta
-
-
 def n_steps(ms: float, dt: float, *, name: str = "duration") -> int:
     """ Steps for a physical duration of `ms` milliseconds at solver step `dt`.
 
