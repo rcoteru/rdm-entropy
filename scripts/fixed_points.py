@@ -65,12 +65,18 @@ def post(s, data: dict) -> dict:
 def plot(s, d: dict) -> None:
     """ Printed: the bifurcations of a sweep, the cells with a stable fixed point of a map. """
     if "bifs" in d:
-        print(f"\n=== {s.system} {s.cut}: bifurcations")
+        setup = SETUPS[s.system]
+        ax = setup.sweeps[s.cut].axis
+        print(f"\n=== {s.system} {s.cut}: fixed-point counts {sorted({len(x['m']) for x in d['scan']})}"
+              f", bifurcations (bisected to {s.bif_tol:g})")
         for b in d["bifs"]:
-            extra = (f"unstable {b['side']}, {b['freq_hz']:.2f} Hz" if b["kind"] != "saddle-node"
-                     else f"{b['counts'][0]} -> {b['counts'][1]} fixed points")
-            print(f"  {SETUPS[s.system].sweeps[s.cut].axis} = {b['value']:.3f}: {b['kind']}, "
-                  f"{extra}")
+            if b["kind"] == "saddle-node":
+                extra = f"{b['counts'][0]} -> {b['counts'][1]} fixed points"
+            else:
+                rates = " ".join(f"r_{p} {float(r):.3f}" for p, r in zip(setup.pops, b["r"]))
+                extra = (f"unstable {b['side']}; mu {b['mu']:+.2e} /ms, {b['freq_hz']:.3f} Hz "
+                         f"(period {1e3 / max(b['freq_hz'], 1e-12):.3f} ms); {rates} Hz")
+            print(f"  {ax} = {b['value']:.3f} in [{b['lo']:g}, {b['hi']:g}]: {b['kind']}, {extra}")
     else:
         n = sum(bool((x["mu"] < 0).any()) for x in d["scan"])
         print(f"{s.system} {s.cut}: {n} of {len(d['scan'])} cells have a stable fixed point")
