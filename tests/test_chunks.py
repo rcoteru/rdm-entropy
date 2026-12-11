@@ -1,10 +1,11 @@
-""" rdme.runs.chunks with a stand-in compute: the split into tasks, resuming, merge order, a missing
-part, and the settings saved with the data. """
+""" rdme.runs.chunks with a stand-in compute: the split into tasks, resuming, merge order and the
+settings saved with the data. A missing part, the cache root and the command line around it are
+test_cli's. """
 
 import pytest
 import torch
 
-from rdme.runs import chunks, io
+from rdme.runs import chunks
 
 N, TILE = 10, 3       # four tiles, the last short
 SETTINGS = {"dt": 0.1, "tile": TILE}
@@ -33,7 +34,7 @@ def test_tiles_and_part_names(tmp_path):
 
 @pytest.mark.parametrize("n", [1, 2, 3, 5])
 def test_split_covers_every_unit_once(tmp_path, n):
-    out, units, path = setup(tmp_path)
+    _, units, path = setup(tmp_path)
     done = []
     for i in range(n):
         log = []
@@ -41,7 +42,7 @@ def test_split_covers_every_unit_once(tmp_path, n):
         assert log == units[i::n]
         done += log
     assert sorted(done, key=lambda u: u.start) == units
-    assert not chunks.missing(units, path) and chunks.ready(units, path, out)
+    assert not chunks.missing(units, path)
 
 
 def test_bad_task(tmp_path):
@@ -88,34 +89,9 @@ def test_merge_post_sees_every_unit(tmp_path):
     assert m["settings"] == SETTINGS
 
 
-def test_missing_part(tmp_path):
-    out, units, path = setup(tmp_path)
-    chunks.run(units[:2] + units[3:], compute([]), path)
-    assert not chunks.ready(units, path, out)
-    with pytest.raises(chunks.MissingParts) as e:
-        chunks.merge(units, path, out)
-    assert e.value.paths == [path(units[2])] and str(path(units[2])) in str(e.value)
-    assert not out.exists()
-
-
 def test_parts_with_other_settings(tmp_path):
     out, units, path = setup(tmp_path)
     chunks.run(units[:2], compute([]), path, settings=SETTINGS)
     chunks.run(units[2:], compute([]), path, settings=SETTINGS | {"dt": 0.05})
     with pytest.raises(ValueError):
         chunks.merge(units, path, out)
-
-
-def test_saves_through_save_atomic(tmp_path, monkeypatch):
-    _, units, path = setup(tmp_path)
-    saved = []
-    monkeypatch.setattr(io, "save_atomic", lambda obj, p: saved.append(p))
-    chunks.run(units, compute([]), path)
-    assert saved == [path(u) for u in units]
-
-
-def test_cache_root(monkeypatch, tmp_path):
-    monkeypatch.delenv("RDME_CACHE", raising=False)
-    assert chunks.cache_root(tmp_path / "cache") == tmp_path / "cache"
-    monkeypatch.setenv("RDME_CACHE", str(tmp_path / "scratch"))
-    assert chunks.cache_root(tmp_path / "cache") == tmp_path / "scratch"

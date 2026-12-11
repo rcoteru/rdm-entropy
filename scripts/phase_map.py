@@ -19,7 +19,6 @@ the sigma and rate panels, whose numbers there are averages over a transient.
 
 (rdme.runs.cli: `list` for the names, `-h` per subcommand for the options.) """
 
-from pathlib import Path
 from types import SimpleNamespace
 
 import matplotlib.pyplot as plt
@@ -31,8 +30,7 @@ from matplotlib.patches import Rectangle
 import rdme.analysis as an
 import rdme.equations as eq
 import rdme.stability as stab
-from rdme.runs import chunks, cli
-from rdme.runs import figs as rf
+from rdme.runs import chunks, cli, io
 from rdme.setups import SYSTEMS as SETUPS
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
@@ -81,37 +79,45 @@ def plane(s) -> SimpleNamespace:
                 if sw.chart is mp.chart and sw.axis in (xk, yk) and sw.at in on})
 
 
+def build(s):
+    """ The map's batch at flat cell indices v, as the runs build it, for stability.scan_cut. """
+    return lambda v, device: SETUPS[s.system].cut_batch(s.map, v, s.n_grid, dt=s.dt,
+                                                        hazard=s.hazard, device=device, tol=s.tol)
+
+
+def build_xy(s):
+    """ The map's batch at any points xy (B, 2) of its plane, for stability.bifurcation_curves. """
+    return lambda xy, device: SETUPS[s.system].plane_batch(s.map, xy, dt=s.dt, hazard=s.hazard,
+                                                           device=device, tol=s.tol)
+
+
 def units(s) -> list[range]:
-    return chunks.tiles(s.n_grid ** 2, s.tile)
+    return chunks.tiles(len(SETUPS[s.system].cut_points(s.map, s.n_grid)), s.tile)
 
 
 # ── Simulation ────────────────────────────────────────────────────────────────
 
-def compute(s, cells: range) -> dict:
-    """ One tile: the run of each cell, and its fixed points. """
+def compute(s, idx: range) -> dict:
+    """ One tile: the run at each cell, and its fixed points. """
     setup = SETUPS[s.system]
-    mf = setup.cut_batch(s.map, torch.arange(cells.start, cells.stop), s.n_grid, dt=s.dt,
-                         hazard=s.hazard, device=s.device, ic=s.ic, tol=s.tol)
-    build = lambda v, device: setup.cut_batch(s.map, v, s.n_grid, dt=s.dt, hazard=s.hazard,
-                                              device=device, tol=s.tol)
+    cells = setup.cut_points(s.map, s.n_grid)[idx.start:idx.stop]
+    mf = setup.cut_batch(s.map, cells, s.n_grid, dt=s.dt, hazard=s.hazard, device=s.device,
+                         ic=s.ic, tol=s.tol)
     mf.trajectory(T=eq.n_steps(s.t_equi, s.dt, name="t_equi"), pb=False)
     tr = mf.entropy_trajectory(T=eq.n_steps(s.t_meas, s.dt, name="t_meas"), pb=False)
-    r, sg = an.per_second(tr, s.dt)
-    M = len(setup.pops)
+    r, sg = an.per_second(tr, s.dt)                                     # (B, T, P)
     out = an.cycle_summary(r, sg, s.dt)
-    out["attractor"] = stab.classify_attractor(r[..., :M])
-    out["scan"] = stab.scan_cut(build, list(cells), device=s.device)
-    print(f"  cells {cells.start}..{cells.stop - 1}: Q = {mf.Q}", flush=True)
+    out["attractor"] = stab.classify_attractor(r[..., :len(setup.pops)])
+    out["scan"] = stab.scan_cut(build(s), cells.tolist(), device=s.device)
+    print(f"  cells {int(cells[0])}..{int(cells[-1])}: Q = {mf.Q}", flush=True)
     return out
 
 
 def post(s, data: dict) -> dict:
     """ The Hopf and fold curves, which need the whole map. """
     g = plane(s)
-    build_xy = lambda xy, device: g.setup.plane_batch(s.map, xy, dt=s.dt, hazard=s.hazard,
-                                                      device=device, tol=s.tol)
     print(f"{s.system} {s.map}: bifurcation curves.", flush=True)
-    return data | {"curves": stab.bifurcation_curves(data["scan"], build_xy, g.xs, g.ys,
+    return data | {"curves": stab.bifurcation_curves(data["scan"], build_xy(s), g.xs, g.ys,
                                                      device=s.device)}
 
 
@@ -204,8 +210,7 @@ def plot(s, d: dict) -> None:
         ax.set_ylabel(g.ya.label)
     fig.tight_layout()
 
-    rf.save({"phase_map": fig},
-            dir=Path(__file__).parent / "figures" / Path(__file__).stem / f"{s.system}-{s.map}")
+    io.save_figs({"phase_map": fig}, __file__, f"{s.system}-{s.map}")
     if show:
         plt.show()
 

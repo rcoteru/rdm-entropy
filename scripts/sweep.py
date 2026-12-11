@@ -18,7 +18,7 @@ numbers there are averages over a transient.
 
 (rdme.runs.cli: `list` for the names, `-h` per subcommand for the options.) """
 
-from pathlib import Path
+from types import SimpleNamespace
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -28,8 +28,7 @@ from matplotlib.colors import LogNorm
 import rdme.analysis as an
 import rdme.equations as eq
 import rdme.stability as stab
-from rdme.runs import chunks, cli
-from rdme.runs import figs as rf
+from rdme.runs import chunks, cli, io
 from rdme.setups import SYSTEMS as SETUPS
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
@@ -54,11 +53,16 @@ show = False   # open the figures at the end; they are saved either way
 
 # ── The cut ───────────────────────────────────────────────────────────────────
 
-def cut(s):
-    """ (system, sweep, coordinates fixed along it). """
+def cut(s) -> SimpleNamespace:
+    """ The sweep's geometry: its axis, the coordinates fixed along it, and the points on it. """
     setup = SETUPS[s.system]
     sw = setup.sweeps[s.sweep]
-    return setup, sw, {k: v for k, v in setup.coords(sw.at, sw.chart).items() if k != sw.axis}
+    return SimpleNamespace(
+        setup=setup, sw=sw, label=setup.axes[sw.axis].label,
+        fixed={k: v for k, v in setup.coords(sw.at, sw.chart).items() if k != sw.axis},
+        # the points on the sweep and inside its range, name: value
+        presets={n: c[sw.axis] for n, c in setup.on_slice(sw.at, (sw.axis,), sw.chart).items()
+                 if sw.lo <= c[sw.axis] <= sw.hi})
 
 
 def build(s):
@@ -69,26 +73,25 @@ def build(s):
 
 
 def units(s) -> list[range]:
-    return chunks.tiles(cut(s)[1].n, s.tile)
+    return chunks.tiles(len(SETUPS[s.system].cut_points(s.sweep)), s.tile)
 
 
 # ── Simulation ────────────────────────────────────────────────────────────────
 
 def compute(s, idx: range) -> dict:
-    """ One tile of the cut: the run at each value, and its fixed points. """
-    setup, sw, _ = cut(s)
-    M = len(setup.pops)
-    values = sw.values()[idx.start:idx.stop]
+    """ One tile: the run at each value, and its fixed points. """
+    setup = SETUPS[s.system]
+    values = setup.cut_points(s.sweep)[idx.start:idx.stop]
     mf = setup.cut_batch(s.sweep, values, dt=s.dt, hazard=s.hazard, device=s.device, ic=s.ic,
                          tol=s.tol)
     mf.trajectory(T=eq.n_steps(s.t_equi, s.dt, name="t_equi"), pb=False)
     tr = mf.entropy_trajectory(T=eq.n_steps(s.t_meas, s.dt, name="t_meas"), pb=False)
     r, sg = an.per_second(tr, s.dt)                                     # (B, T, P)
     out = an.cycle_summary(r, sg, s.dt)
+    out["attractor"] = stab.classify_attractor(r[..., :len(setup.pops)])
+    out["scan"] = stab.scan_cut(build(s), values.tolist(), device=s.device, leading=True)
     out |= {"values": values, "Q": torch.full((len(values),), mf.Q),
-            "attractor": stab.classify_attractor(r[..., :M]),
-            "r_show": r[:, -eq.n_steps(s.t_show, s.dt, name="t_show"):, 0].float(),
-            "scan": stab.scan_cut(build(s), values.tolist(), device=s.device, leading=True)}
+            "r_show": r[:, -eq.n_steps(s.t_show, s.dt, name="t_show"):, 0].float()}
     print(f"  values {idx.start}..{idx.stop - 1}: Q = {mf.Q}", flush=True)
     return out
 
@@ -115,18 +118,14 @@ def shade(ax, x, classes):
         i = j + 1
 
 
-def plot(s, ref: dict) -> None:
-    setup, CUT, FIXED = cut(s)
-    POPS, T_SHOW = setup.pops, s.t_show
-    # the points on the cut and inside its range, name: value
-    PRESETS = {n: c[CUT.axis] for n, c in setup.on_slice(CUT.at, (CUT.axis,), CUT.chart).items()
-               if CUT.lo <= c[CUT.axis] <= CUT.hi}
-    label = setup.axes[CUT.axis].label
+def plot(s, d: dict) -> None:
+    g = cut(s)
+    CUT, FIXED, PRESETS, POPS, T_SHOW = g.sw, g.fixed, g.presets, g.setup.pops, s.t_show
+    label = g.label
     pops = POPS + (("tot",) if len(POPS) > 1 else ())
-    fp = ref
-    print(f"\n=== {s.system} {s.sweep}: fixed-point counts {sorted({len(x['m']) for x in fp['scan']})}"
+    print(f"\n=== {s.system} {s.sweep}: fixed-point counts {sorted({len(x['m']) for x in d['scan']})}"
           ", bifurcations")
-    for b in fp["bifs"]:
+    for b in d["bifs"]:
         if b["kind"] == "saddle-node":
             extra = f"{b['counts'][0]} -> {b['counts'][1]} fixed points"
         else:
@@ -134,9 +133,9 @@ def plot(s, ref: dict) -> None:
             extra = (f"unstable {b['side']}; {b['freq_hz']:.3f} Hz "
                      f"(period {1e3 / max(b['freq_hz'], 1e-12):.3f} ms); {rates} Hz")
         print(f"  {CUT.axis} = {b['value']:.4f} in [{b['lo']:g}, {b['hi']:g}]: {b['kind']}, {extra}")
-    x = ref["values"].numpy()
-    stable = torch.tensor([bool((sc["n_unstable"] == 0).any()) for sc in fp["scan"]])
-    classes = stab.resolve_settling(ref["attractor"], stable, ref["amp_ratio"])
+    x = d["values"].numpy()
+    stable = torch.tensor([bool((sc["n_unstable"] == 0).any()) for sc in d["scan"]])
+    classes = stab.resolve_settling(d["attractor"], stable, d["amp_ratio"])
     edges = np.concatenate([[x[0]], (x[1:] + x[:-1]) / 2, [x[-1]]])
 
     fig, axs = plt.subplots(4, 1, sharex=True, figsize=(10, 12),
@@ -147,7 +146,7 @@ def plot(s, ref: dict) -> None:
 
     # r_E over the last T_SHOW ms, against the cut
     ax = axs[0]
-    img = ref["r_show"].numpy().T
+    img = d["r_show"].numpy().T
     ax.imshow(np.clip(img, 0.1, None), aspect="auto", origin="lower", cmap="magma",
               norm=LogNorm(vmin=0.1, vmax=max(1.0, float(img.max()))),
               extent=(x[0], x[-1], 0, T_SHOW))
@@ -157,10 +156,10 @@ def plot(s, ref: dict) -> None:
     # rate: mean and range over the cycle
     ax = axs[1]
     for j, p in enumerate(pops):
-        col = rf.POP_COLORS[p]
-        ax.fill_between(x, ref["r_min"][:, j], ref["r_max"][:, j], color=col, alpha=0.15,
+        col = io.POP_COLORS[p]
+        ax.fill_between(x, d["r_min"][:, j], d["r_max"][:, j], color=col, alpha=0.15,
                         lw=0)
-        ax.plot(x, ref["r_mean"][:, j], color=col, lw=1.8, label=f"r̄_{p}")
+        ax.plot(x, d["r_mean"][:, j], color=col, lw=1.8, label=f"r̄_{p}")
     ax.axhline(1e3 / FIXED["t_abs"], color="k", lw=0.8, ls=":", label="1/t_abs")
     ax.set_yscale("log")
     ax.set_ylabel("r (Hz): mean, band = min..max")
@@ -168,13 +167,13 @@ def plot(s, ref: dict) -> None:
     # entropy production
     ax = axs[2]
     for j, p in enumerate(pops):
-        ax.plot(x, ref["sigma"][:, j], color=rf.POP_COLORS[p], lw=1.8, label=f"σ_{p}")
+        ax.plot(x, d["sigma"][:, j], color=io.POP_COLORS[p], lw=1.8, label=f"σ_{p}")
     ax.set_yscale("symlog", linthresh=0.1)
     ax.set_ylabel("σ (nats / neuron / s)")
 
     # fixed points: leading eigenvalue's growth rate
     ax = axs[3]
-    for sc in fp["scan"]:
+    for sc in d["scan"]:
         for mu in sc["mu"]:
             ax.plot(sc["value"], float(mu), ".", color="k" if mu < 0 else "C3", ms=4)
     ax.axhline(0, color="k", lw=0.8)
@@ -185,16 +184,16 @@ def plot(s, ref: dict) -> None:
         shade(ax, x, classes)
         ax.grid(alpha=0.3)
     for ax in axs[1:3]:
-        for i, a in enumerate(ref["attractor"]):
+        for i, a in enumerate(d["attractor"]):
             if a == "settling":
                 ax.axvspan(edges[i], edges[i + 1], fill=False, hatch="////", edgecolor="0.5",
                            lw=0, zorder=0.5)
     for ax in axs:
-        for b in fp["bifs"]:
+        for b in d["bifs"]:
             ax.axvline(b["value"], color="k", ls="--", lw=1)
         for v in set(PRESETS.values()):
             ax.axvline(v, color="0.3", ls=":", lw=0.8)
-    for b in fp["bifs"]:
+    for b in d["bifs"]:
         axs[3].annotate(f"{b['kind']} {b['value']:.1f}", (b["value"], 0), fontsize=7,
                         xytext=(3, 6), textcoords="offset points")
     for v in set(PRESETS.values()):     # points sharing a value share a label
@@ -209,8 +208,7 @@ def plot(s, ref: dict) -> None:
         ax.legend(fontsize=7, ncol=2)
     fig.tight_layout()
 
-    rf.save({"sweep": fig},
-            dir=Path(__file__).parent / "figures" / Path(__file__).stem / f"{s.system}-{s.sweep}")
+    io.save_figs({"sweep": fig}, __file__, f"{s.system}-{s.sweep}")
     if show:
         plt.show()
 

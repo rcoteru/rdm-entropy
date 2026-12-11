@@ -1,4 +1,5 @@
-""" Cache files of the scripts: named by a hash of their settings, written atomically. """
+""" The scripts' files: their caches, named by a hash of their settings and written atomically,
+and their figures, with the colours they share. """
 
 from __future__ import annotations
 
@@ -7,6 +8,8 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import torch
+
+POP_COLORS = {"E": "C3", "I": "C0", "tot": "k"}
 
 
 def _stable(v):
@@ -54,3 +57,16 @@ def save_atomic(obj, path: str | Path) -> None:
     tmp = path.with_suffix(".tmp")
     torch.save(obj, tmp)
     tmp.replace(path)
+
+
+def save_figs(figs: Mapping, script: str | Path, sub: str, ext: str = "png") -> list[Path]:
+    """ Save each figure of `script` as <script's folder>/figures/<script>/<sub>/<name>.<ext>
+    and return the paths. """
+    out = Path(script).parent / "figures" / Path(script).stem / sub
+    out.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for name, fig in figs.items():
+        paths.append(out / f"{name}.{ext}")
+        fig.savefig(paths[-1])
+    print(f"Saved {len(paths)} figure(s) to {out}: {', '.join(p.name for p in paths)}")
+    return paths

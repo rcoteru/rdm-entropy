@@ -11,7 +11,6 @@ age distributions (mf_vs_sm); for E-I also the attractor in the (r_E, r_I) plane
 import math
 import time
 from collections.abc import Sequence
-from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -21,8 +20,7 @@ from matplotlib.figure import Figure
 import rdme.analysis as an
 import rdme.equations as eq
 import rdme.stability as stab
-from rdme.runs import cli
-from rdme.runs import figs as rf
+from rdme.runs import cli, io
 from rdme.setups import SYSTEMS as SETUPS
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
@@ -158,7 +156,7 @@ def mf_vs_sm(r_mf: torch.Tensor, s_mf: torch.Tensor,    # (T, M) Hz and nats / n
       age    the final age distributions. """
     panels = panels or [(p,) for p in pops]
     col = {p: j for j, p in enumerate(pops)}
-    color = {p: rf.POP_COLORS.get(p, f"C{j}") for j, p in enumerate(pops)}
+    color = {p: io.POP_COLORS.get(p, f"C{j}") for j, p in enumerate(pops)}
     S, MF, SM = MODEL_STYLES, "Mean Field", "Spin Model"
     n_smooth = max(1, round(smooth_ms / dt))
     r_sm_s, s_sm_s = an.running_mean(r_sm, n_smooth), an.running_mean(s_sm, n_smooth)
@@ -303,33 +301,29 @@ def report(s, name: str, mf_run: dict, sm_run: dict) -> None:
     setup = SETUPS[s.system]
     POINT, POPS, dt, N = setup.point(name), setup.pops, s.dt, s.N
     M, T_ABS = len(POPS), POINT["t_abs"]
-    FIG = Path(__file__).parent / "figures" / Path(__file__).stem / name
     TITLE = (f"{name}  ·  hazard={s.hazard}  ·  dt={dt:g}  ·  ic={s.ic}  —  "
              + ", ".join(f"{lab}={POINT[k]:g}" for k, lab in SHOWN[s.system].items()))
-    mf_traj2, sm_traj2 = mf_run["traj"], sm_run["traj"]
-    d = {"p_mf": mf_run["p"], "phi_mf": mf_run["phi"], "p_sm": sm_run["p"],
-         "roots": mf_run["roots"], "mu": mf_run["mu"], "omega": mf_run["omega"]}
-    r_mf = mf_traj2["m"].double() / dt * 1e3       # (T, M), Hz
-    r_sm = sm_traj2["m"].double() / dt * 1e3
-    s_mf = mf_traj2["sigma"].double() / dt * 1e3   # (T, M), nats per neuron per s
-    s_sm = sm_traj2["sigma"].double() / dt * 1e3
+    mf_traj, sm_traj = mf_run["traj"], sm_run["traj"]
+    # (T, P) Hz and nats / neuron / s: the populations, and with two their aggregate last
+    r_mf, s_mf = (x.double() for x in an.per_second(mf_traj, dt))
+    r_sm, s_sm = (x.double() for x in an.per_second(sm_traj, dt))
 
     if True:  # conventions table: the mean field over whole cycles of r_E, spins over all
-        cyc = an.rate_and_epr({"m_tot": mf_traj2["m"][:, 0],
-                               "sigma_tot": mf_traj2["sigma"][:, 0]}, dt, T_ABS, cycles=True)
+        cyc = an.rate_and_epr({"m_tot": mf_traj["m"][:, 0],
+                               "sigma_tot": mf_traj["sigma"][:, 0]}, dt, T_ABS, cycles=True)
         a, b, n = an.cycle_window(cyc["r"])
-        out = {"Mean Field": rows(mf_traj2, a, b, dt, T_ABS, POPS),
-               "Spin Model": rows(sm_traj2, 0, len(r_sm), dt, T_ABS, POPS)}
+        out = {"Mean Field": rows(mf_traj, a, b, dt, T_ABS, POPS),
+               "Spin Model": rows(sm_traj, 0, len(r_sm), dt, T_ABS, POPS)}
 
         # ISI CV: the mean field's from the stationary ISI density of its final hazard, only
         # when settled (on a cycle or while ringing that hazard is not an ISI distribution);
         # the spins' from recorded ISIs, only if the spikes were stored
         settled = cyc["state"] == "settled"
         edges = [0, int(POINT.get("E_ratio", 1.0) * N), N][:M + 1]
-        cv = {"Mean Field": {p: an.isi_cv(d["phi_mf"][k], dt) if settled else None
+        cv = {"Mean Field": {p: an.isi_cv(mf_run["phi"][k], dt) if settled else None
                              for k, p in enumerate(POPS)},
-              "Spin Model": {p: an.isi_cv_spikes(sm_traj2["s"][:, edges[k]:edges[k + 1]], dt)
-                                if "s" in sm_traj2 else None
+              "Spin Model": {p: an.isi_cv_spikes(sm_traj["s"][:, edges[k]:edges[k + 1]], dt)
+                                if "s" in sm_traj else None
                              for k, p in enumerate(POPS)}}
         if cyc["state"] == "settling":
             cycles = f"settling ({cyc['amp_ratio']:.3f})"
@@ -361,38 +355,34 @@ def report(s, name: str, mf_run: dict, sm_run: dict) -> None:
                       f"{1e3 / o[p]['r_mean']:9.3f}")
 
         print("\nmean-field fixed points (leading mode of the Jacobian):")
-        for r, u, w in zip(d["roots"], d["mu"], d["omega"]):
+        for r, u, w in zip(mf_run["roots"], mf_run["mu"], mf_run["omega"]):
             rates = "  ".join(f"r_{p} {r[k] / dt * 1e3:9.4f}" for k, p in enumerate(POPS))
             print(f"  {rates} Hz   μ {u:+.6f} /ms  f {abs(w) / (2 * math.pi) * 1e3:7.3f} Hz  "
                   f"({'stable' if u < 0 else 'unstable'})")
 
     figs = {}
     if True:  # cycle, last stretch, sigma against r, age distributions
-        hz = lambda x: x.double() / dt * 1e3
-        fps = [(hz(r), bool(u < 0)) for r, u in zip(d["roots"], d["mu"])]
-        if M == 1:
-            figs |= mf_vs_sm(r_mf, s_mf, r_sm, s_sm, d["p_mf"], d["p_sm"], dt, pops=POPS,
-                                fixed_points=fps, title=TITLE)
-        else:
+        fps = [(r.double() / dt * 1e3, bool(u < 0))                   # ((M,) Hz, stable)
+               for r, u in zip(mf_run["roots"], mf_run["mu"])]
+        p_mf, p_sm = mf_run["p"].double(), sm_run["p"].double()
+        pops, panels = POPS, None
+        if M > 1:
             # E and I overlaid, the aggregate (E_ratio-weighted, as m_tot) in its own column
             e = POINT["E_ratio"]
             w = torch.tensor([e, 1 - e], dtype=torch.float64)
-            tot = lambda x, x_tot: torch.cat([x, hz(x_tot)[:, None]], 1)
-            ages = lambda p: torch.cat([p.double(), (w @ p.double())[None]])
-            figs |= mf_vs_sm(tot(r_mf, mf_traj2["m_tot"]), tot(s_mf, mf_traj2["sigma_tot"]),
-                                tot(r_sm, sm_traj2["m_tot"]), tot(s_sm, sm_traj2["sigma_tot"]),
-                                ages(d["p_mf"]), ages(d["p_sm"]), dt, pops=POPS + ("tot",),
-                                panels=(POPS, ("tot",)),
-                                fixed_points=[(torch.cat([r, (w @ r)[None]]), s)
-                                              for r, s in fps],
-                                title=TITLE)
+            tot = lambda x: torch.cat([x, (w @ x)[None]])
+            p_mf, p_sm = tot(p_mf), tot(p_sm)
+            fps = [(tot(r), stable) for r, stable in fps]
+            pops, panels = POPS + ("tot",), (POPS, ("tot",))
+        figs |= mf_vs_sm(r_mf, s_mf, r_sm, s_sm, p_mf, p_sm, dt, pops=pops, panels=panels,
+                         fixed_points=fps, title=TITLE)
 
     if M == 2:  # attractor in the (r_E, r_I) plane, with the mean field's fixed points
         fig, ax = plt.subplots(figsize=(7, 6))
         ax.plot(r_sm[:, 0], r_sm[:, 1], '.', color='C0', alpha=0.15, markersize=2,
                 label='Spin Model')
         ax.plot(r_mf[:, 0], r_mf[:, 1], color='C1', linewidth=1.5, label='Mean Field')
-        for r, u in zip(d["roots"], d["mu"]):
+        for r, u in zip(mf_run["roots"], mf_run["mu"]):
             stable = u < 0
             ax.plot(r[0] / dt * 1e3, r[1] / dt * 1e3, marker='o', markersize=9, zorder=3,
                     color='k' if stable else 'C3', markerfacecolor='k' if stable else 'none',
@@ -407,7 +397,7 @@ def report(s, name: str, mf_run: dict, sm_run: dict) -> None:
         fig.tight_layout()
         figs["attractor"] = fig
 
-    rf.save(figs, dir=FIG)
+    io.save_figs(figs, __file__, f"{s.system}-{name}")
 
 
 if __name__ == "__main__":

@@ -82,11 +82,6 @@ def missing(units: Sequence, path: Callable[[Any], Path]) -> list[Path]:
     return [path(u) for u in units if not path(u).exists()]
 
 
-def ready(units: Sequence, path: Callable[[Any], Path], out: Path) -> bool:
-    """ Whether there is something to plot: `out` exists, or every part does. """
-    return out.exists() or not missing(units, path)
-
-
 def merge(units: Sequence, path: Callable[[Any], Path], out: Path,
           post: Callable[[dict], dict] | None = None) -> None:
     """ Concatenate the parts, in unit order, into `out`: per key of their data, tensors along
