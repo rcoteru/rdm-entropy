@@ -15,7 +15,7 @@ the sigma and rate panels, whose numbers there are averages over a transient.
     uv run scripts/phase_map.py run --map f3det.E.J --n-grid 41
     uv run scripts/phase_map.py plot --map f3det.E.J --n-grid 41
 
-(rdme.cli: `list` for the names, `-h` per subcommand for the options.) """
+(rdme.runs.cli: `list` for the names, `-h` per subcommand for the options.) """
 
 from pathlib import Path
 from types import SimpleNamespace
@@ -27,10 +27,10 @@ from matplotlib.colors import BoundaryNorm, ListedColormap, LogNorm, SymLogNorm
 from matplotlib.patches import Rectangle
 
 import rdme.analysis as an
-import rdme.helpers as hlp
+import rdme.equations as eq
 import rdme.plots as rp
 import rdme.stability as stab
-from rdme import chunks, cli
+from rdme.runs import chunks, cli
 from rdme.setups import SYSTEMS as SETUPS
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
@@ -104,8 +104,8 @@ def compute(s, cells: range) -> dict:
     g = plane(s)
     M = len(g.setup.pops)
     mf = batch(s, g, torch.arange(cells.start, cells.stop), s.device, ic=s.ic, tol=s.tol)
-    mf.trajectory(T=hlp.n_steps(s.t_equi, s.dt, name="t_equi"), pb=False)
-    tr = mf.entropy_trajectory(T=hlp.n_steps(s.t_meas, s.dt, name="t_meas"), pb=False)
+    mf.trajectory(T=eq.n_steps(s.t_equi, s.dt, name="t_equi"), pb=False)
+    tr = mf.entropy_trajectory(T=eq.n_steps(s.t_meas, s.dt, name="t_meas"), pb=False)
     hz = lambda v, v_tot: (torch.cat([v, v_tot[..., None]], -1) if M > 1 else v) / s.dt * 1e3
     r, sg = hz(tr["m"], tr["m_tot"]), hz(tr["sigma"], tr["sigma_tot"])
     out = an.cycle_summary(r, sg, s.dt)

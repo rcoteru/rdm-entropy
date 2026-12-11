@@ -4,7 +4,6 @@ import torch
 import tqdm
 
 import rdme.equations as eq
-import rdme.helpers as hlp
 from rdme.hazards import HAZARDS, resolve_timesteps
 
 # Class for single systems
@@ -49,7 +48,6 @@ class SpinModel:
     # Construction and initialization
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-    @hlp.renamed_kwargs
     def __init__(self, s: torch.Tensor, n: torch.Tensor, S: torch.Tensor, R: torch.Tensor,
              w: torch.Tensor, E: torch.Tensor, beta: torch.Tensor, theta: torch.Tensor,
              tau_m: torch.Tensor, u_r: torch.Tensor, tau_s: torch.Tensor,
@@ -158,7 +156,6 @@ class SpinModel:
         return self.batch_shape[0] if self.batch_shape else None
 
     @classmethod
-    @hlp.renamed_kwargs
     def random_start(cls, Nm: torch.Tensor, w: torch.Tensor, E: torch.Tensor, 
                     beta: torch.Tensor, theta: torch.Tensor, 
                     tau_m: torch.Tensor, u_r: torch.Tensor, tau_s: torch.Tensor,
@@ -187,7 +184,6 @@ class SpinModel:
         return sm
 
     @classmethod
-    @hlp.renamed_kwargs
     def silent_start(cls, Nm: torch.Tensor, w: torch.Tensor, E: torch.Tensor, 
                     beta: torch.Tensor, theta: torch.Tensor, 
                     tau_m: torch.Tensor, u_r: torch.Tensor, tau_s: torch.Tensor,
@@ -724,7 +720,6 @@ class SpinModel:
 # Convenience constructors for common spin models
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-@hlp.renamed_kwargs
 def SpinIsingModel(N: int, J: float, E: float, beta: float, theta: float,
                tau_m: float, *, u_r: float = 0.0, tau_s: float = 3.0,
                dt: float, hazard: str, nu0: float = 1.0,
@@ -761,7 +756,6 @@ def SpinIsingModel(N: int, J: float, E: float, beta: float, theta: float,
         raise ValueError(f"Unknown initial condition '{ic}'")
 
 
-@hlp.renamed_kwargs
 def SpinWilsonCowan(
         N: int, 
         E_ratio: float,

@@ -25,7 +25,6 @@ import tqdm
 
 import rdme.equations as eq
 import rdme.hazards as hzd
-import rdme.helpers as hlp
 import rdme.stability as stab
 from rdme import epr
 
@@ -129,7 +128,6 @@ class RDMNetwork:
     # Construction
     # ~~~~~~~~~~~~
 
-    @hlp.renamed_kwargs
     def __init__(self, M: int,
                  w: torch.Tensor,
                  N: list[int],
@@ -727,7 +725,6 @@ class RDMNetwork:
 # the columns of flatten_param_grid with its grid_shape and axes. J and every w are in
 # physical units: pass J, never J/dt.
 
-@hlp.renamed_kwargs
 def RDMIsingModel(J: float, E: float, beta: float, theta: float, tau_m: float,
                   *, u_r: float = 0.0, tau_s: float = 3.0, dt: float, hazard: str,
                   nu0: float = 1.0, t_abs: float = 1.0, Q: int | None = None,
@@ -740,7 +737,6 @@ def RDMIsingModel(J: float, E: float, beta: float, theta: float, tau_m: float,
                       ic=ic, age_max=age_max, device=device, dtype=dtype)
 
 
-@hlp.renamed_kwargs
 def RDMIsingModelPoints(J, E, beta, theta, tau_m, *, u_r=0.0, tau_s=3.0,
                         dt: float, hazard: str, nu0: float = 1.0,
                         t_abs: float | torch.Tensor = 1.0,
@@ -764,7 +760,6 @@ def RDMIsingModelPoints(J, E, beta, theta, tau_m, *, u_r=0.0, tau_s=3.0,
         dtype=dtype)
 
 
-@hlp.renamed_kwargs
 def RDMWilsonCowan(E_ratio: float, w_EE: float, w_EI: float, w_IE: float, w_II: float,
                    E_exc: float, E_inh: float, beta_E: float, beta_I: float,
                    theta_E: float, theta_I: float, tau_m_E: float, tau_m_I: float,
@@ -792,7 +787,6 @@ _WC_NAMES = ["w_EE", "w_EI", "w_IE", "w_II", "E_exc", "E_inh", "beta_E", "beta_I
              "theta_E", "theta_I", "tau_m_E", "tau_m_I"]
 
 
-@hlp.renamed_kwargs
 def RDMWilsonCowanPoints(E_ratio, w_EE, w_EI, w_IE, w_II, E_exc, E_inh, beta_E, beta_I,
                          theta_E, theta_I, tau_m_E, tau_m_I, *,
                          u_r_E=0.0, u_r_I=0.0, tau_s_E=3.0, tau_s_I=6.0, dt: float, hazard: str,

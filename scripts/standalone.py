@@ -12,8 +12,9 @@ import torch
 from scipy.sparse.linalg import ArpackNoConvergence
 
 import rdme.analysis as an
-import rdme.helpers as hlp
+import rdme.equations as eq
 import rdme.plots as rp
+from rdme.runs import io
 from rdme.setups import SYSTEMS as SETUPS
 
 # ── Parameters ────────────────────────────────────────────────────────────────
@@ -64,14 +65,14 @@ POINT  = SETUP.point(NAME)
 POPS   = SETUP.pops
 M      = len(POPS)
 PARAMS: dict = dict(POINT, dt=dt, hazard=hazard)
-STEPS  = (hlp.n_steps(T_EQUI, dt, name="T_EQUI"), hlp.n_steps(T_MEAS, dt, name="T_MEAS"))
+STEPS  = (eq.n_steps(T_EQUI, dt, name="T_EQUI"), eq.n_steps(T_MEAS, dt, name="T_MEAS"))
 T_ABS  = POINT["t_abs"]
 
 TITLE = (f'{NAME}  ·  hazard={hazard}  ·  dt={dt:g}  ·  ic={IC}  —  '
          + ', '.join(f'{lab}={POINT[k]:g}' for k, lab in SYS["shown"].items()))
 
 # the parameters name the file, so a changed parameter never reads a stale cache
-CACHE = hlp.cache_path(Path(__file__).stem,
+CACHE = io.cache_path(Path(__file__).stem,
                        dict(PARAMS, N=N, t_equi=T_EQUI, t_meas=T_MEAS, tol=TOL,
                             ic=IC, age_max=AGE_MAX,
                             # only when on, so a default run still finds its existing cache
@@ -129,7 +130,7 @@ if run_sim and (overwrite or not CACHE.exists()):
         "mu": mu,                           # (R,) leading growth rate of each, 1/ms
         "omega": omega,                     # (R,) and its angular frequency, rad/ms
     }
-    hlp.save_atomic(out, CACHE)
+    io.save_atomic(out, CACHE)
     print(f"Saved to {CACHE}.")
 
 

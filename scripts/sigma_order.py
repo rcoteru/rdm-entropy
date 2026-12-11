@@ -7,7 +7,7 @@ verdict per point; and the phase profile of the per-step sigma.
     uv run scripts/sigma_order.py run --system E1
     uv run scripts/sigma_order.py plot --system E1
 
-(rdme.cli: `list` for the names, `-h` per subcommand for the options.) """
+(rdme.runs.cli: `list` for the names, `-h` per subcommand for the options.) """
 
 import math
 from pathlib import Path
@@ -16,8 +16,8 @@ import matplotlib.pyplot as plt
 import torch
 
 import rdme.analysis as an
-import rdme.helpers as hlp
-from rdme import cli
+import rdme.equations as eq
+from rdme.runs import cli
 from rdme.setups import SYSTEMS as SETUPS
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
@@ -68,8 +68,8 @@ def compute(s, u: tuple) -> dict:
     p = dict(setup.point(name), dt=dt, hazard=s.hazard)
     print(f"Running {name} at dt={dt:g}.", flush=True)
     mf = setup.mf(**p, ic=s.ic, age_max=s.age_max, tol=s.tol, device=s.device)
-    mf.trajectory(T=hlp.n_steps(s.t_equi, dt, name="t_equi"), pb=False)
-    tr = mf.entropy_trajectory(T=hlp.n_steps(s.t_meas, dt, name="t_meas"), pb=False)
+    mf.trajectory(T=eq.n_steps(s.t_equi, dt, name="t_equi"), pb=False)
+    tr = mf.entropy_trajectory(T=eq.n_steps(s.t_meas, dt, name="t_meas"), pb=False)
     return {"run": [{"params": p, "Q": mf.Q, "t_equi": s.t_equi, "t_meas": s.t_meas,
                      "mf_traj2": {k: tr[k].cpu() for k in KEYS}}]}
 

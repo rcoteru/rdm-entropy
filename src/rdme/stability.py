@@ -41,7 +41,7 @@ import torch
 from scipy.sparse.linalg import ArpackNoConvergence, LinearOperator, eigs
 
 import rdme.analysis as an
-import rdme.helpers as hlp
+import rdme.equations as eq
 
 # Memory
 # ~~~~~~
@@ -428,7 +428,7 @@ def leading_growth(state_map: Callable[[torch.Tensor], torch.Tensor], x: torch.T
     # one start vector for every row, so a batch's rows match their systems run alone
     v = torch.randn(x.shape[-1], dtype=x.dtype, generator=g).to(x).expand_as(x)
     v = v / v.norm(dim=-1, keepdim=True)
-    n = hlp.n_steps(t_ms, dt, name="t_ms")
+    n = eq.n_steps(t_ms, dt, name="t_ms")
     logn = torch.zeros((n,) + x.shape[:-1], dtype=torch.float64, device=x.device)
     acc = torch.zeros(x.shape[:-1], dtype=torch.float64, device=x.device)
     for t in range(2 * n):

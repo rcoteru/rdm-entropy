@@ -1,6 +1,6 @@
 #!/bin/bash
 # Run one of the scripts under Slurm: everything after this file is passed on unchanged, the
-# script and then its subcommand and options (rdme.cli). As a job array each task does its
+# script and then its subcommand and options (rdme.runs.cli). As a job array each task does its
 # share of the units (from SLURM_ARRAY_TASK_ID / SLURM_ARRAY_TASK_COUNT, indices 0..n-1), and
 # the task that finds every part done merges them. Submit from the repository root:
 #

@@ -7,7 +7,7 @@ file as it finishes, {"settings": ..., "data": ...}; process i of n does units i
 skipping any whose part exists, so an interrupted or requeued run resumes where it stopped.
 merge() concatenates the parts, in unit order, into the one cache file the plots read.
 
-A library only: the command line is rdme.cli. """
+A library only: the command line is rdme.runs.cli. """
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from typing import Any
 
 import torch
 
-import rdme.helpers as hlp
+from rdme.runs import io
 
 
 class MissingParts(FileNotFoundError):
@@ -73,7 +73,7 @@ def run(units: Sequence, compute: Callable[[Any], dict], path: Callable[[Any], P
             print(f"  [{k + 1}/{len(mine)}] {label(u)}: done before, {p.name}", flush=True)
             continue
         t0 = time.perf_counter()
-        hlp.save_atomic({"settings": settings, "data": compute(u)}, p)
+        io.save_atomic({"settings": settings, "data": compute(u)}, p)
         print(f"  [{k + 1}/{len(mine)}] {label(u)}: {time.perf_counter() - t0:.1f} s, {p.name}",
               flush=True)
 

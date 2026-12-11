@@ -11,7 +11,7 @@ from collections.abc import Sequence
 import numpy as np
 import torch
 
-import rdme.helpers as hlp
+import rdme.equations as eq
 
 # Cycle windows
 # ~~~~~~~~~~~~~
@@ -296,7 +296,7 @@ def richardson(vals: Sequence[float] | torch.Tensor, p: float | None = None,
 def watch_bursts(mf, t_ms: float) -> torch.Tensor:
     """ Step a batched model through `t_ms` ms and return its N-weighted activity r (B, T) in
     1/ms, on CPU: the series burst_fwhm reads. """
-    n = hlp.n_steps(t_ms, mf.dt, name="t_ms")
+    n = eq.n_steps(t_ms, mf.dt, name="t_ms")
     r = torch.empty(mf.batch_shape + (n,), device=mf.device, dtype=torch.float64)
     for t in range(n):
         r[..., t] = mf.activity()

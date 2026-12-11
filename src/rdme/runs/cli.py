@@ -27,8 +27,7 @@ from types import SimpleNamespace
 
 import torch
 
-import rdme.helpers as hlp
-from rdme import chunks
+from rdme.runs import chunks, io
 from rdme.setups import SYSTEMS
 
 # options every script may have: a script has the ones its defaults name
@@ -121,7 +120,7 @@ def cache_file(file: str | Path, s: SimpleNamespace) -> Path:
     """ <cache root>/<script>_<system>[-<map or sweep>]_<hash of the settings>.pt, the cache
     root being RDME_CACHE or the repository's cache/. """
     tag = "-".join(getattr(s, k) for k in ("system", "map", "sweep") if hasattr(s, k))
-    return hlp.cache_path(Path(file).stem, settings(s), tag=tag,
+    return io.cache_path(Path(file).stem, settings(s), tag=tag,
                           root=chunks.cache_root(Path(file).resolve().parents[1] / "cache"))
 
 

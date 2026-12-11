@@ -16,7 +16,7 @@ numbers there are averages over a transient.
     uv run scripts/sweep.py run --sweep f3det.J
     uv run scripts/sweep.py plot --sweep f3det.J
 
-(rdme.cli: `list` for the names, `-h` per subcommand for the options.) """
+(rdme.runs.cli: `list` for the names, `-h` per subcommand for the options.) """
 
 from pathlib import Path
 
@@ -26,10 +26,10 @@ import torch
 from matplotlib.colors import LogNorm
 
 import rdme.analysis as an
-import rdme.helpers as hlp
+import rdme.equations as eq
 import rdme.plots as rp
 import rdme.stability as stab
-from rdme import chunks, cli
+from rdme.runs import chunks, cli, io
 from rdme.setups import SYSTEMS as SETUPS
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
@@ -87,14 +87,14 @@ def compute(s, idx: range) -> dict:
     M = len(setup.pops)
     values = sw.values()[idx.start:idx.stop]
     mf = build(s, values, s.device, ic=s.ic, tol=s.tol)
-    mf.trajectory(T=hlp.n_steps(s.t_equi, s.dt, name="t_equi"), pb=False)
-    tr = mf.entropy_trajectory(T=hlp.n_steps(s.t_meas, s.dt, name="t_meas"), pb=False)
+    mf.trajectory(T=eq.n_steps(s.t_equi, s.dt, name="t_equi"), pb=False)
+    tr = mf.entropy_trajectory(T=eq.n_steps(s.t_meas, s.dt, name="t_meas"), pb=False)
     hz = lambda x, x_tot: (torch.cat([x, x_tot[..., None]], -1) if M > 1 else x) / s.dt * 1e3
     r, sg = hz(tr["m"], tr["m_tot"]), hz(tr["sigma"], tr["sigma_tot"])   # (B, T, P)
     out = an.cycle_summary(r, sg, s.dt)
     out |= {"values": values, "Q": torch.full((len(values),), mf.Q),
             "attractor": stab.classify_attractor(r[..., :M]),
-            "r_show": r[:, -hlp.n_steps(s.t_show, s.dt, name="t_show"):, 0].float()}
+            "r_show": r[:, -eq.n_steps(s.t_show, s.dt, name="t_show"):, 0].float()}
     print(f"  values {idx.start}..{idx.stop - 1}: Q = {mf.Q}", flush=True)
     del tr, r, sg
 
@@ -113,7 +113,7 @@ def bifurcations(s, scan: list[dict]) -> list[dict]:
         print(f"{s.system} {s.sweep}: bifurcations.", flush=True)
         bifs = stab.find_bifurcations(scan, lambda v, device: build(s, v, device),
                                       tol=s.bif_tol)
-        hlp.save_atomic({"settings": cli.settings(s), "bifs": bifs}, path)
+        io.save_atomic({"settings": cli.settings(s), "bifs": bifs}, path)
     return torch.load(path, weights_only=False)["bifs"]
 
 

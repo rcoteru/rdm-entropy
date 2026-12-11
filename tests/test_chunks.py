@@ -1,11 +1,10 @@
-""" rdme.chunks with a stand-in compute: the split into tasks, resuming, merge order, a missing
+""" rdme.runs.chunks with a stand-in compute: the split into tasks, resuming, merge order, a missing
 part, and the settings saved with the data. """
 
 import pytest
 import torch
 
-import rdme.helpers as hlp
-from rdme import chunks
+from rdme.runs import chunks, io
 
 N, TILE = 10, 3       # four tiles, the last short
 SETTINGS = {"dt": 0.1, "tile": TILE}
@@ -101,7 +100,7 @@ def test_parts_with_other_settings(tmp_path):
 def test_saves_through_save_atomic(tmp_path, monkeypatch):
     _, units, path = setup(tmp_path)
     saved = []
-    monkeypatch.setattr(hlp, "save_atomic", lambda obj, p: saved.append(p))
+    monkeypatch.setattr(io, "save_atomic", lambda obj, p: saved.append(p))
     chunks.run(units, compute([]), path)
     assert saved == [path(u) for u in units]
 

@@ -1,4 +1,4 @@
-""" rdme.cli with a stand-in script: the subcommands, the task split, selection by name, and
+""" rdme.runs.cli with a stand-in script: the subcommands, the task split, selection by name, and
 the settings that name and fill the cache file. """
 
 import time
@@ -6,7 +6,7 @@ import time
 import pytest
 import torch
 
-from rdme import chunks, cli
+from rdme.runs import chunks, cli
 
 N = 10
 DEFAULTS = dict(system="E1", preset=["f3det.J.async"], dt=0.1, tile=3, device="cpu",

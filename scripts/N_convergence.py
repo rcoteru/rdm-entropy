@@ -7,7 +7,7 @@ r_mean, the period and sigma should reach the mean field's values.
     uv run scripts/N_convergence.py run
     uv run scripts/N_convergence.py plot
 
-(rdme.cli: `list` for the names, `-h` per subcommand for the options.) """
+(rdme.runs.cli: `list` for the names, `-h` per subcommand for the options.) """
 
 import math
 from pathlib import Path
@@ -16,8 +16,8 @@ import matplotlib.pyplot as plt
 import torch
 
 import rdme.analysis as an
-import rdme.helpers as hlp
-from rdme import cli
+import rdme.equations as eq
+from rdme.runs import cli
 from rdme.setups import SYSTEMS as SETUPS
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
@@ -57,8 +57,8 @@ def units(s) -> list[tuple]:
 # ── Simulation ────────────────────────────────────────────────────────────────
 
 def record(s, model, **extra) -> dict:
-    model.trajectory(T=hlp.n_steps(s.t_equi, s.dt, name="t_equi"), pb=False)
-    tr = model.entropy_trajectory(T=hlp.n_steps(s.t_meas, s.dt, name="t_meas"), pb=False)
+    model.trajectory(T=eq.n_steps(s.t_equi, s.dt, name="t_equi"), pb=False)
+    tr = model.entropy_trajectory(T=eq.n_steps(s.t_meas, s.dt, name="t_meas"), pb=False)
     return extra | {"m_tot": tr["m_tot"].float(), "sigma_tot": tr["sigma_tot"].float()}
 
 
