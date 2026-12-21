@@ -121,7 +121,7 @@ def plot(s, d: dict) -> None:
     label = setup.axes[sw.axis].label
     x_fp = np.array([sc["value"] for sc in d["scan"]])
     dirs = np.array(d["direction"])
-    fig, axs = plt.subplots(3, 1, sharex=True, figsize=(9, 8), constrained_layout=True)
+    fig, axs = plt.subplots(2, 1, sharex=True, figsize=(9, 6), constrained_layout=True)
     fig.suptitle(f"{s.system}: continuation along {label} through {sw.at}  ·  {s.hazard}, "
                  f"dt = {s.dt:g} ms,\n{s.chains} chains (step {(s.hi - s.lo) / (s.n - 1) * s.chains:.3g}),"
                  f" T_equi {s.t_equi:g} + T_meas {s.t_meas:g} ms per value", fontsize=9)
@@ -132,8 +132,7 @@ def plot(s, d: dict) -> None:
         kw = dict(color=COLORS[direction], lw=1.2, ls="-" if direction == "up" else "--",
                   label=f"{direction} ({'→' if direction == 'up' else '←'})")
         axs[0].plot(x[o], d["r_mean"][m, 0].numpy()[o], **kw)
-        axs[1].plot(x[o], d["r_max"][m, 0].numpy()[o], **kw)
-        axs[2].plot(x[o], d["sigma"][m, -1].numpy()[o], **kw)
+        axs[1].plot(x[o], d["sigma"][m, -1].numpy()[o], **kw)
     # the fixed points, branch by rank in rate: solid where stable, dotted where not; grey
     # bands where a stable one exists; dashed lines where the count of stable ones changes,
     # dotted where only the count of unstable eigenvalues does
@@ -161,21 +160,19 @@ def plot(s, d: dict) -> None:
         for a in axs:
             a.axvline(edges[i + 1], color="0.3" if major else "0.55", ls="--" if major else ":",
                       lw=0.8)
-        axs[2].annotate(f"{edges[i + 1]:.4g}", (edges[i + 1], 1), xycoords=("data", "axes fraction"),
+        axs[1].annotate(f"{edges[i + 1]:.4g}", (edges[i + 1], 1), xycoords=("data", "axes fraction"),
                         fontsize=7, rotation=90, ha="right", va="top", color="0.3")
     axs[0].set_ylabel(f"mean r_{setup.pops[0]} (Hz)")
-    axs[1].set_ylabel(f"peak r_{setup.pops[0]} (Hz)")
-    axs[2].set_ylabel("σ (nats / neuron / s)")
-    for a in axs[:2]:
-        a.set_yscale("log")
-    axs[2].set_yscale("symlog", linthresh=0.1)
-    axs[2].set_ylim(bottom=0)
+    axs[1].set_ylabel("σ (nats / neuron / s)")
+    axs[0].set_yscale("log")
+    axs[1].set_yscale("symlog", linthresh=0.1)
+    axs[1].set_ylim(bottom=0)
     for a in axs:
         a.grid(alpha=0.3)
     h, lab = axs[0].get_legend_handles_labels()
     axs[0].legend(h + [Patch(color="0.92")], lab + ["a stable fixed point exists"], fontsize=8, loc="lower right",
                   frameon=False)
-    axs[2].set_xlabel(label)
+    axs[1].set_xlabel(label)
     io.save_figs({"continuation": fig}, __file__, f"{s.system}-{s.sweep}-{s.lo:g}-{s.hi:g}")
     if show:
         plt.show()
