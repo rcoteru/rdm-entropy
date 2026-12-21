@@ -31,7 +31,7 @@ import torch
 from rdme.mean_field import RDMNetwork
 from rdme.spin_model import SpinModel
 
-REGIMES = ("async", "onset", "cycle")
+REGIMES = ("async", "onset", "cycle", "bistable", "burst", "escape", "beating")
 
 
 @dataclass(frozen=True)
@@ -429,7 +429,7 @@ E1 = System(
         # (mean field / spins) (2026-12-10)
         "f3fast": dict(J=500.0, E=15.0, beta=1.6),
     },
-    axes={"J": Axis("J (mV ms)", 0.0, 600.0),
+    axes={"J": Axis("J (mV ms)", 0.0, 900.0),
           "E": Axis("E (mV)", 0.0, 40.0),
           "beta": Axis("β (1/mV)", 0.02, 2.0),
           "tau_s": Axis("τ_s (ms)", 0.5, 6.0),
@@ -448,18 +448,35 @@ E1 = System(
         # and period limits agree to < 1e-3. N_convergence.py at dt = 0.1: async converges as
         # 1/N; at the cycle the spins sit +0.34 % in r and +0.55 % in sigma above the mean
         # field from N ~3e3 to 1e5, not shrinking with N (z = 4.8 at 1e5) (2026-12-10).
-        # Range 0.44 .. 2.8 J_H
-        Sweep("f3det", "J", 70.0, 450.0, 77,
+        # Range 0 .. 5.6 J_H, the map's J axis; the marks and convergence notes above were
+        # measured on 70 .. 450
+        Sweep("f3det", "J", 0.0, 900.0, 601,
               marks={"async": 79.79,     # 0.5 J_H: stable fixed point
                      "onset": 190.0,     # 1.19 J_H: cycle, r max ~50 Hz, sigma ~5.3
                      "cycle": 215.0}),   # 1.35 J_H: cycle, r max ~76 Hz, sigma ~15
+        # J through f3fast (beta = 1.6): across the top of the f3.beta.J Hopf tongue, the
+        # bistable band above it and into the high-rate ~2 r* region, which is not resolved
+        # in dt (see f3fast). scan_cut, dt = 0.1: J_H = 358.64 (42.4 Hz), unstable below;
+        # 449.16 (145 Hz), unstable above; a second pair unstable from ~553 (n_unstable 2 ->
+        # 4, ~194 Hz), which find_bifurcations does not report. Silent starts: a large burst
+        # cycle up to ~473 (past the stable stretch: bistable), then the fast ~6.3 ms cycle,
+        # beating at ~12 ms above ~553. dt = 0.1 only (sweep.py, 2026-12-11), on 300 .. 600; since
+        # widened to the map's J axis
+        Sweep("f3fast", "J", 0.0, 900.0, 751,
+              marks={"cycle": 330.0,     # 0.92 J_H: burst cycle, fixed point unstable (32 Hz)
+                     "bistable": 400.0,  # 1.12 J_H: burst cycle, fixed point stable
+                     "burst": 465.0,     # 1.30 J_H: burst cycle, the ~150 Hz pair unstable
+                     "escape": 474.0,    # 1.32 J_H: near the fixed point, mu ~0.003 /ms
+                     "beating": 580.0}),  # 1.62 J_H: beating, period ~12 ms, two pairs
     ),
     maps=by_name(
         # A closed low-rate Hopf island, E ~12.5-21 mV, J ~110-440 (widest at E ~15-20), the
         # f3det.J line crossing it at 160-348; a high-rate unstable region above the diagonal
         # from (E 25, J 600) to (E 40, J 390), the dt-sensitive ~2 r* mode; folds (the
         # fixed-point count changes) at E <~ 13, J >~ 350. sigma <= 64 nats/s. dt = 0.1 only
-        # (phase_map.py, 2026-12-09)
+        # (phase_map.py, 2026-12-09). J axis to 900 (2026-12-21): a coarse scan_cut finds the
+        # high-rate region closing over every E >= 12.5 by J ~700 and staying unstable to 2400,
+        # so 900 shows its whole lower edge
         Map("f3det", ("E", "J")),
         # Hopf tongue from beta ~0.7 (J ~250-300), J ~85-350 at beta = 2; none at beta = 0.5
         # for J <= 600. Above it a bistable band (silent starts reach cycles where the fixed
@@ -510,7 +527,8 @@ EI = System(
         # reaches the 1/t_abs = 250 Hz ceiling only near 0.77 J_H, and every value from 912
         # down to 700 is dt-resolved (period, sigma, H_rev at dt 0.2/0.1/0.05). No burst mark:
         # the synaptic filter leaves no unresolved bursts.
-        Sweep("f5", "w_EI", 700.0, 1100.0, 81,
+        # Range 0 .. 1920, the map's w(E→I) axis; the notes above were measured on 700 .. 1100
+        Sweep("f5", "w_EI", 0.0, 1920.0, 1201,
               marks={"async": 960.0,     # 1.051 J_H: Fig. 5 itself, stable (mu = -0.0211 /ms)
                      "onset": 900.0,     # 0.985 J_H: small cycle, r_E max ~56 Hz
                      "cycle": 850.0}),   # 0.930 J_H: cycle, r_E max ~123 Hz
