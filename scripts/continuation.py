@@ -22,6 +22,7 @@ import time
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
+from matplotlib.patches import Patch
 
 import rdme.analysis as an
 import rdme.equations as eq
@@ -122,7 +123,7 @@ def plot(s, d: dict) -> None:
     dirs = np.array(d["direction"])
     fig, axs = plt.subplots(3, 1, sharex=True, figsize=(9, 8), constrained_layout=True)
     fig.suptitle(f"{s.system}: continuation along {label} through {sw.at}  ·  {s.hazard}, "
-                 f"dt = {s.dt:g} ms, {s.chains} chains (step {(s.hi - s.lo) / (s.n - 1) * s.chains:.3g}),"
+                 f"dt = {s.dt:g} ms,\n{s.chains} chains (step {(s.hi - s.lo) / (s.n - 1) * s.chains:.3g}),"
                  f" T_equi {s.t_equi:g} + T_meas {s.t_meas:g} ms per value", fontsize=9)
     for direction in DIRECTIONS:
         m = dirs == direction
@@ -133,11 +134,35 @@ def plot(s, d: dict) -> None:
         axs[0].plot(x[o], d["r_mean"][m, 0].numpy()[o], **kw)
         axs[1].plot(x[o], d["r_max"][m, 0].numpy()[o], **kw)
         axs[2].plot(x[o], d["sigma"][m, -1].numpy()[o], **kw)
-    for sc, xv in zip(d["scan"], x_fp):          # every fixed point, filled where stable
-        for r, n_un in zip(sc["r"][:, 0].tolist(), sc["n_unstable"].tolist()):
-            axs[0].plot(xv, r, "o", ms=1.5, color="0.4", mfc="0.4" if n_un == 0 else "none",
-                        mew=0.5)
-    axs[0].plot([], [], "o", ms=3, color="0.4", label="fixed point (filled: stable)")
+    # the fixed points, branch by rank in rate: solid where stable, dotted where not; grey
+    # bands where a stable one exists; dashed lines where the count of stable ones changes,
+    # dotted where only the count of unstable eigenvalues does
+    R = max(len(sc["r"]) for sc in d["scan"])
+    r_fp = np.full((len(x_fp), R), np.nan)
+    ok = np.zeros((len(x_fp), R), dtype=bool)
+    n_un = np.zeros(len(x_fp), dtype=int)
+    for i, sc in enumerate(d["scan"]):
+        n = len(sc["r"])
+        r_fp[i, :n] = sc["r"][:, 0].numpy()
+        ok[i, :n] = (sc["n_unstable"] == 0).numpy()
+        n_un[i] = int(sc["n_unstable"].sum())
+    for k in range(R):
+        axs[0].plot(x_fp, np.where(ok[:, k], r_fp[:, k], np.nan), "-", color="k", lw=3,
+                    alpha=0.3, label="fixed point, stable" if k == 0 else None, zorder=1)
+        axs[0].plot(x_fp, np.where(~ok[:, k], r_fp[:, k], np.nan), ":", color="k", lw=1.2,
+                    label="fixed point, unstable" if k == 0 else None, zorder=1)
+    stable = ok.any(1)
+    edges = np.concatenate([[x_fp[0]], (x_fp[1:] + x_fp[:-1]) / 2, [x_fp[-1]]])
+    for i in np.flatnonzero(stable):
+        for a in axs:
+            a.axvspan(edges[i], edges[i + 1], color="0.92", lw=0, zorder=0)
+    for i in np.flatnonzero(np.diff(ok.sum(1)) | np.diff(n_un)):
+        major = ok[i].sum() != ok[i + 1].sum()
+        for a in axs:
+            a.axvline(edges[i + 1], color="0.3" if major else "0.55", ls="--" if major else ":",
+                      lw=0.8)
+        axs[2].annotate(f"{edges[i + 1]:.4g}", (edges[i + 1], 1), xycoords=("data", "axes fraction"),
+                        fontsize=7, rotation=90, ha="right", va="top", color="0.3")
     axs[0].set_ylabel(f"mean r_{setup.pops[0]} (Hz)")
     axs[1].set_ylabel(f"peak r_{setup.pops[0]} (Hz)")
     axs[2].set_ylabel("σ (nats / neuron / s)")
@@ -147,7 +172,9 @@ def plot(s, d: dict) -> None:
     axs[2].set_ylim(bottom=0)
     for a in axs:
         a.grid(alpha=0.3)
-    axs[0].legend(fontsize=8, frameon=False)
+    h, lab = axs[0].get_legend_handles_labels()
+    axs[0].legend(h + [Patch(color="0.92")], lab + ["a stable fixed point exists"], fontsize=8, loc="lower right",
+                  frameon=False)
     axs[2].set_xlabel(label)
     io.save_figs({"continuation": fig}, __file__, f"{s.system}-{s.sweep}-{s.lo:g}-{s.hi:g}")
     if show:

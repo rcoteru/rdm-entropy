@@ -223,7 +223,9 @@ def traces(s, d: dict, g, classes) -> plt.Figure:
     """ The last t_show ms of r of the first population read two ways: its power spectrum
     against the cut (top; mean removed, Hann window, each value scaled to its own peak, so the
     colour shows where the power sits, not how much there is), and the time series at each
-    point of the cut (below), lettered as on the spectrum. """
+    point of the cut (below), lettered as on the spectrum. Under the spectrum, on its axis,
+    the mean rate (band: min..max over the cycle) and the aggregate sigma, on the attractor
+    class as background, to place the spectrum's features. """
     x = d["values"].numpy()
     r = d["r_show"].double()
     pop = g.setup.pops[0]
@@ -233,41 +235,76 @@ def traces(s, d: dict, g, classes) -> plt.Figure:
     P = (P / P.amax(1, keepdim=True).clamp(min=1e-300)).clamp(min=1e-4).numpy()  # flat: dark
     fmax = min(F_MAX, float(f[-1]))
     keep = f <= fmax
-    pts = sorted({v: n for n, v in g.presets.items()}.items())      # value: a name there
     names = {v: " = ".join(n.rsplit(".", 1)[-1] for n, u in g.presets.items() if u == v)
-             for v, _ in pts}
+             for v in g.presets.values()}
+    # and the middle of every stretch of one attractor class, settled and at least 2 % of the
+    # cut, that holds no named point (to within half a spacing)
+    cls = np.array(classes)
+    cut = np.flatnonzero(cls[1:] != cls[:-1]) + 1
+    h = (x[-1] - x[0]) / (len(x) - 1) / 2
+    for a, b in zip(np.r_[0, cut], np.r_[cut, len(x)]):
+        if cls[a] == "settling" or b - a < 0.02 * len(x):
+            continue
+        if not any(x[a] - h <= v <= x[b - 1] + h for v in names):
+            names[float(x[(a + b - 1) // 2])] = ""
+    pts = sorted(names.items())                                     # value: its name
     n_col = 2
     n_row = (len(pts) + n_col - 1) // n_col
-    fig = plt.figure(figsize=(10, 3.4 + 1.7 * n_row), constrained_layout=True)
-    gs = fig.add_gridspec(1 + n_row, n_col, height_ratios=[2.2] + [1] * n_row)
+    fig = plt.figure(figsize=(10, 6.0 + 1.7 * n_row), constrained_layout=True)
+    gs = fig.add_gridspec(3 + n_row, n_col, height_ratios=[2.2, 1.1, 1.1] + [1] * n_row)
     top = fig.add_subplot(gs[0, :])
+    rate = fig.add_subplot(gs[1, :], sharex=top)
+    sig = fig.add_subplot(gs[2, :], sharex=top)
     fig.suptitle(f"{s.system}: r_{pop} along {g.label} through {g.sw.at}, last {s.t_show:g} ms "
                  f"of each run  ·  dt = {s.dt:g} ms, {s.ic} start", fontsize=9)
     im = top.pcolormesh(x, f[keep], P[:, keep].T, cmap="magma", shading="nearest",
                         norm=LogNorm(vmin=1e-4, vmax=1), rasterized=True)
-    fig.colorbar(im, ax=top, pad=0.01, aspect=15).set_label("power / its peak")
+    fig.colorbar(im, ax=[top, rate, sig], pad=0.01, aspect=30).set_label("power / its peak")
     top.plot(x, 1e3 / d["period"].numpy(), ".", color="c", ms=1.5, label="1 / period")
     top.legend(fontsize=7, loc="upper left", frameon=False, labelcolor="c")
     top.set_ylim(0, fmax)
     top.set_ylabel("frequency (Hz)")
-    top.set_xlabel(g.label)
+    top.tick_params(labelbottom=False)
     top.set_title(f"power spectrum of r_{pop} (resolution {1e3 / s.t_show:g} Hz; "
                   "dark everywhere: no oscillation)", fontsize=8, pad=12)
+    for ax in (rate, sig):
+        shade(ax, x, classes)
+        ax.grid(alpha=0.3)
+    rate.fill_between(x, d["r_min"][:, 0], d["r_max"][:, 0], color="0.6", alpha=0.5, lw=0,
+                      label="min .. max")
+    rate.plot(x, d["r_mean"][:, 0], color="k", lw=1, label="mean")
+    rate.set_yscale("log")
+    rate.set_ylabel(f"r_{pop} (Hz)")
+    h, lab = rate.get_legend_handles_labels()
+    shown = [c for c in CLASS_COLORS if c in classes]
+    rate.legend(h + [plt.Rectangle((0, 0), 1, 1, fc=CLASS_COLORS[c], ec="0.4", lw=0.6)
+                    for c in shown],
+                lab + shown, fontsize=7, loc="upper left", frameon=False, ncol=2 + len(shown))
+    rate.tick_params(labelbottom=False)
+    sig.plot(x, d["sigma"][:, -1], color="k", lw=1)
+    sig.set_yscale("symlog", linthresh=0.1)
+    sig.set_ylim(bottom=0)
+    sig.set_ylabel("σ (nats / neuron / s)")
+    sig.set_xlabel(g.label)
     for b in d["bifs"]:
         top.axvline(b["value"], color="w", ls="--", lw=0.7)
+        for ax in (rate, sig):
+            ax.axvline(b["value"], color="k", ls="--", lw=0.7)
     for i, (v, _) in enumerate(pts):
-        top.axvline(v, color="c", ls=":", lw=0.8)
+        for ax in (top, rate, sig):
+            ax.axvline(v, color="c" if ax is top else "teal", ls=":", lw=0.8)
         top.annotate("abcdefghij"[i], (v, fmax), color="c", fontsize=8, ha="center", va="bottom",
                      annotation_clip=False)
 
     t = np.arange(r.shape[1]) * s.dt
     for i, (v, _) in enumerate(pts):
         k = int(np.abs(x - v).argmin())
-        ax = fig.add_subplot(gs[1 + i // n_col, i % n_col])
+        ax = fig.add_subplot(gs[3 + i // n_col, i % n_col])
         ax.plot(t, r[k].numpy(), color="k", lw=0.8)
         ax.set_ylim(0, 1.1 * float(r[k].max()) + 1e-9)
         per = float(d["period"][k])
-        ax.set_title(f"({'abcdefghij'[i]}) {names[v]}, {g.sw.axis} = {x[k]:.4g}: {classes[k]}"
+        ax.set_title(f"({'abcdefghij'[i]}) " + (f"{names[v]}, " if names[v] else "")
+                     + f"{g.sw.axis} = {x[k]:.4g}: {classes[k]}"
                      + (f", period {per:.3g} ms" if not np.isnan(per) else ""), fontsize=8, loc="left")
         ax.set_ylabel(f"r_{pop} (Hz)")
         if i // n_col == n_row - 1 or i + n_col >= len(pts):
