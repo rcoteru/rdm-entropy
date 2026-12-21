@@ -431,6 +431,9 @@ E1 = System(
         # f3det coupled at f3det.J.cycle (1.35 J_H), the point the two timescales move
         # through: tau_s is idle at J = 0
         "f3osc": dict(J=215.0, E=15.0, beta=1.0),
+        # f3osc at tau_s = 4 ms, where a tau_m line crosses all three branches of the
+        # f3osc.tau_s.tau_m Hopf curve (f3osc's tau_s = 3 grazes its waist)
+        "f3osc4": dict(J=215.0, E=15.0, beta=1.0, tau_s=4.0),
     },
     axes={"J": Axis("J (mV ms)", 0.0, 900.0),
           "E": Axis("E (mV)", 0.0, 40.0),
@@ -471,6 +474,12 @@ E1 = System(
                      "burst": 465.0,     # 1.30 J_H: burst cycle, the ~150 Hz pair unstable
                      "escape": 474.0,    # 1.32 J_H: near the fixed point, mu ~0.003 /ms
                      "beating": 580.0}),  # 1.62 J_H: beating, period ~12 ms, two pairs
+        # tau_m through f3osc4, the map's tau_m axis. Hopf points from the map's curve (dt =
+        # 0.1, 2026-12-21): tau_m 7.16 (~105 Hz), 15.28 (~35 Hz) and 29.26 (~11.5 Hz), cycles
+        # below the first and between the other two. On the map's column, sigma grows about
+        # linearly with distance past 15.28 and 29.26 (supercritical?), but reaches ~1 within
+        # 0.16 ms of 7.16 (subcritical?). Below tau_m ~6 the peak rate passes 1/t_abs
+        Sweep("f3osc4", "tau_m", 5.0, 45.0, 401),
     ),
     maps=by_name(
         # A closed low-rate Hopf island, E ~12.5-21 mV, J ~110-440 (widest at E ~15-20), the
