@@ -170,7 +170,7 @@ def plot(s, d: dict) -> None:
     for a in axs:
         a.grid(alpha=0.3)
     h, lab = axs[0].get_legend_handles_labels()
-    axs[0].legend(h + [Patch(color="0.92")], lab + ["a stable fixed point exists"], fontsize=8, loc="lower right",
+    axs[0].legend(h + [Patch(fc="0.92", ec="0.5", lw=0.6)], lab + ["a stable fixed point exists"], fontsize=8, loc="lower right",
                   frameon=False)
     axs[1].set_xlabel(label)
     io.save_figs({"continuation": fig}, __file__, f"{s.system}-{s.sweep}-{s.lo:g}-{s.hi:g}")
