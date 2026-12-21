@@ -428,12 +428,15 @@ E1 = System(
         # 0.1, 10 s from silent: r 85.83/85.84 Hz, sigma 9.112/9.120, period 5.968/5.967 ms
         # (mean field / spins) (2026-12-10)
         "f3fast": dict(J=500.0, E=15.0, beta=1.6),
+        # f3det coupled at f3det.J.cycle (1.35 J_H), the point the two timescales move
+        # through: tau_s is idle at J = 0
+        "f3osc": dict(J=215.0, E=15.0, beta=1.0),
     },
     axes={"J": Axis("J (mV ms)", 0.0, 900.0),
           "E": Axis("E (mV)", 0.0, 40.0),
           "beta": Axis("β (1/mV)", 0.02, 2.0),
-          "tau_s": Axis("τ_s (ms)", 0.5, 6.0),
-          "tau_m": Axis("τ_m (ms)", 5.0, 40.0)},
+          "tau_s": Axis("τ_s (ms)", 0.5, 8.0),
+          "tau_m": Axis("τ_m (ms)", 5.0, 45.0)},
     sweeps=by_name(
         # J through f3det. Two Hopfs (scan_cut, dt = 0.1, 2026-12-09): J_H = 159.59 (11.2 Hz;
         # 160.46/159.59/159.17 at dt 0.2/0.1/0.05), unstable above, supercritical (silent start
@@ -490,6 +493,12 @@ E1 = System(
         # cycle sigma ~1.6/9.1/15 at dt 0.2/0.1/0.05, and the attractor reached from silent at
         # beta = 1.9 changes with dt. dt = 0.1 only (phase_map.py, sweep.py, 2026-12-09)
         Map("f3", ("beta", "J")),
+        # The two timescales. A coarse scan_cut (dt = 0.1, 2026-12-21): one fixed point
+        # everywhere (tau_s does not move it; r* 142 Hz at tau_m 5 down to 8 Hz at 40), unstable
+        # for tau_s below ~3-6 ms over tau_m ~10-35, the f3det point (3, 20) ~2 ms inside;
+        # at tau_m <~ 10 (r* >~ 70 Hz) a second unstable region reaching tau_s ~16 at tau_m 5,
+        # with a second pair at tau_s 0.5, likely the dt-sensitive ~2 r* mode
+        Map("f3osc", ("tau_s", "tau_m")),
     ),
 )
 
