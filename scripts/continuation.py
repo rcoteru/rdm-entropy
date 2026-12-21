@@ -125,17 +125,7 @@ def plot(s, d: dict) -> None:
     fig.suptitle(f"{s.system}: continuation along {label} through {sw.at}  ·  {s.hazard}, "
                  f"dt = {s.dt:g} ms,\n{s.chains} chains (step {(s.hi - s.lo) / (s.n - 1) * s.chains:.3g}),"
                  f" T_equi {s.t_equi:g} + T_meas {s.t_meas:g} ms per value", fontsize=9)
-    for direction in DIRECTIONS:
-        m = dirs == direction
-        x = d["values"].numpy()[m]
-        o = np.argsort(x)
-        kw = dict(color=COLORS[direction], lw=1.2, ls="-" if direction == "up" else "--",
-                  label=f"{direction} ({'→' if direction == 'up' else '←'})")
-        axs[0].plot(x[o], d["r_mean"][m, 0].numpy()[o], **kw)
-        axs[1].plot(x[o], d["sigma"][m, -1].numpy()[o], **kw)
-    # the fixed points, branch by rank in rate: solid where stable, dotted where not; grey
-    # bands where a stable one exists; dashed lines where the count of stable ones changes,
-    # dotted where only the count of unstable eigenvalues does
+    # the fixed points, branch by rank in rate
     R = max(len(sc["r"]) for sc in d["scan"])
     r_fp = np.full((len(x_fp), R), np.nan)
     ok = np.zeros((len(x_fp), R), dtype=bool)
@@ -145,12 +135,34 @@ def plot(s, d: dict) -> None:
         r_fp[i, :n] = sc["r"][:, 0].numpy()
         ok[i, :n] = (sc["n_unstable"] == 0).numpy()
         n_un[i] = int(sc["n_unstable"].sum())
+    stable = ok.any(1)
+    # transient: a run that has not reached a cycle where no stable fixed point exists, still
+    # on the unstable one or leaving it. Next to a Hopf its growth rate goes to zero, so no
+    # finite run leaves it there, from any start: not a branch, so the lines break there
+    on_stable = dict(zip(np.round(x_fp, 9), stable))
+    values = d["values"].numpy()
+    transient = (np.array(d["attractor"]) != "cycle") & ~np.array(
+        [on_stable[v] for v in np.round(values, 9)])
+    for direction in DIRECTIONS:
+        m = dirs == direction
+        o = np.argsort(values[m])
+        x, tr = values[m][o], transient[m][o]
+        kw = dict(color=COLORS[direction], lw=1.2, ls="-" if direction == "up" else "--",
+                  label=f"{direction} ({'→' if direction == 'up' else '←'})")
+        for a, y in zip(axs, (d["r_mean"][m, 0].numpy()[o], d["sigma"][m, -1].numpy()[o])):
+            a.plot(x, np.where(tr, np.nan, y), **kw)
+            a.plot(x[tr], y[tr], "x", color=COLORS[direction], ms=5, mew=1)
+            kw.pop("label", None)
+    axs[0].plot([], [], "x", color="0.3", ms=5, mew=1,
+                label="transient: still on, or leaving, an unstable fixed point")
+    # solid where stable, dotted where not; grey bands where a stable one exists; dashed lines
+    # where the count of stable ones changes, dotted where only the count of unstable
+    # eigenvalues does
     for k in range(R):
         axs[0].plot(x_fp, np.where(ok[:, k], r_fp[:, k], np.nan), "-", color="k", lw=3,
                     alpha=0.3, label="fixed point, stable" if k == 0 else None, zorder=1)
         axs[0].plot(x_fp, np.where(~ok[:, k], r_fp[:, k], np.nan), ":", color="k", lw=1.2,
                     label="fixed point, unstable" if k == 0 else None, zorder=1)
-    stable = ok.any(1)
     edges = np.concatenate([[x_fp[0]], (x_fp[1:] + x_fp[:-1]) / 2, [x_fp[-1]]])
     for i in np.flatnonzero(stable):
         for a in axs:

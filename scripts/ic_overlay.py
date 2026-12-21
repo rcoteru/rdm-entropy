@@ -1,7 +1,9 @@
 """ The runs of sweep.py along one sweep from different starts (--ic), on one figure: the mean
-and peak rate of the first population and the aggregate sigma against the cut, one line per
-start, with every fixed point (filled where stable) and the bifurcations of the silent run.
-Where the lines part, more than one attractor exists at that value. Also printed: the
+rate of the first population and the aggregate sigma against the cut, one line per start,
+with every fixed point (filled where stable) and the bifurcations of the silent run. Where the
+lines part, more than one attractor exists at that value. A run that has not reached a cycle
+where no stable fixed point exists is transient (still on the unstable one, or leaving it:
+next to a Hopf no finite run leaves it): drawn as a cross, the line broken. Also printed: the
 stretches where each start's mean rate differs from the silent start's by more than
 --rel-tol.
 
@@ -71,7 +73,7 @@ def main():
     width = {k: 3.5 * 0.7 ** i for i, k in enumerate(order)}   # the first widest, under the rest
     ref = D.get("silent", D[order[0]])
 
-    fig, axs = plt.subplots(3, 1, sharex=True, figsize=(9, 8), constrained_layout=True)
+    fig, axs = plt.subplots(2, 1, sharex=True, figsize=(9, 6), constrained_layout=True)
     fig.suptitle(f"{a.system} {a.sweep}: mean field from {len(D)} starts  ·  {S['hazard']}, "
                  f"dt = {S['dt']:g} ms, T_equi {S['t_equi']:g} + T_meas {S['t_meas']:g} ms\n"
                  f"dashed: bifurcations of the {'silent' if 'silent' in D else order[0]} run",
@@ -81,10 +83,13 @@ def main():
     for k in order:
         d = D[k]
         x = d["values"].numpy()
+        stable = np.array([bool((sc["n_unstable"] == 0).any()) for sc in d["scan"]])
+        tr = (np.array(d["attractor"]) != "cycle") & ~stable
         kw = dict(color=color[k], lw=width[k], label=k)
-        axs[0].plot(x, d["r_mean"][:, 0], **kw)
-        axs[1].plot(x, d["r_max"][:, 0], **kw)
-        axs[2].plot(x, d["sigma"][:, -1], **kw)
+        for ax, y in zip(axs, (d["r_mean"][:, 0].numpy(), d["sigma"][:, -1].numpy())):
+            ax.plot(x, np.where(tr, np.nan, y), **kw)
+            ax.plot(x[tr], y[tr], "x", color=color[k], ms=5, mew=1)
+            kw.pop("label", None)
         diff = np.abs(np.log(d["r_mean"][:, 0].numpy() / ref["r_mean"][:, 0].numpy())) > a.rel_tol
         print(f"  {k:>10}: " + (", ".join(f"{lo:g} .. {hi:g}" for lo, hi in stretches(x, diff))
                                  or "nowhere"))
@@ -94,20 +99,19 @@ def main():
             axs[0].plot(sc["value"], r, "o", ms=3, mew=0.7, color="0.45",
                         mfc="0.45" if n_un == 0 else "none")
     axs[0].plot([], [], "o", ms=3, color="0.45", label="fixed point (filled: stable)")
+    axs[0].plot([], [], "x", color="0.3", ms=5, mew=1, label="transient")
     for b in ref["bifs"]:
         for ax in axs:
             ax.axvline(b["value"], color="0.6", ls="--", lw=0.7)
     axs[0].set_ylabel(f"mean r_{pop} (Hz)")
-    axs[1].set_ylabel(f"peak r_{pop} (Hz)")
-    axs[2].set_ylabel("σ (nats / neuron / s)")
-    for ax in axs[:2]:
-        ax.set_yscale("log")
-    axs[2].set_yscale("symlog", linthresh=0.1)
-    axs[2].set_ylim(bottom=0)
+    axs[1].set_ylabel("σ (nats / neuron / s)")
+    axs[0].set_yscale("log")
+    axs[1].set_yscale("symlog", linthresh=0.1)
+    axs[1].set_ylim(bottom=0)
     for ax in axs:
         ax.grid(alpha=0.3)
-    axs[0].legend(ncol=len(order) + 1, fontsize=8, frameon=False, loc="upper left")
-    axs[2].set_xlabel(setup.axes[sw.axis].label)
+    axs[0].legend(ncol=len(order) + 2, fontsize=8, frameon=False, loc="upper left")
+    axs[1].set_xlabel(setup.axes[sw.axis].label)
     tag = "".join(f"-{k}{v}" for k, v in sorted(match.items()))
     io.save_figs({"ic_overlay": fig}, __file__, f"{a.system}-{a.sweep}{tag}")
 
