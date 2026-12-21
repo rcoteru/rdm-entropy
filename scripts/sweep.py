@@ -58,6 +58,7 @@ DEFAULTS = dict(
     device="cuda" if torch.cuda.is_available() else "cpu",
 )
 show = False   # open the figures at the end; they are saved either way
+F_MAX = 400.0     # Hz, top of the spectrum in sweep_traces
 FP_NUDGE = 0.01   # --ic fp: the fixed point's overlaps scaled by 1 + FP_NUDGE
 
 
@@ -155,6 +156,125 @@ def shade(ax, x, classes):
         i = j + 1
 
 
+def paper(s, d: dict, g, classes) -> plt.Figure:
+    """ The figure for the paper, against the cut: r of the first population over the last
+    t_show ms (top); sigma of the aggregate (middle); and the bifurcation diagram of the
+    first population (bottom): every sample of that trace, its fixed point (filled where
+    stable, open where not) and its time average. The transient values hatched, the
+    bifurcations dashed and the points of the cut dotted. """
+    x = d["values"].numpy()
+    edges = np.concatenate([[x[0]], (x[1:] + x[:-1]) / 2, [x[-1]]])
+    c_st, c_un = "#0072B2", "#D55E00"                           # Okabe-Ito blue, vermillion
+    with plt.rc_context(io.PAPER_RC):
+        fig, (top, ax, bif) = plt.subplots(3, 1, sharex=True, figsize=(6.0, 4.8),
+                                           constrained_layout=True,
+                                           gridspec_kw=dict(height_ratios=[1.1, 0.8, 1.1]))
+        img = d["r_show"].numpy().T
+        im = top.imshow(np.clip(img, 0.1, None), aspect="auto", origin="lower", cmap="magma",
+                        norm=LogNorm(vmin=0.1, vmax=max(1.0, float(img.max()))),
+                        extent=(x[0], x[-1], 0, s.t_show), rasterized=True)
+        fig.colorbar(im, ax=top, pad=0.01, aspect=12).set_label(
+            rf"$r_{{{g.setup.pops[0]}}}$ (Hz)")
+        top.set_ylabel(r"$t$ (ms)")
+
+        for i, a in enumerate(d["attractor"]):
+            if a == "settling":
+                ax.axvspan(edges[i], edges[i + 1], fill=False, hatch="////", edgecolor="0.6",
+                           lw=0, zorder=0.5)
+        ax.plot(x, d["sigma"][:, -1], color="k")
+        ax.set_ylabel(r"$\sigma$ (nats neuron$^{-1}$ s$^{-1}$)")
+        ax.set_ylim(bottom=0)
+
+        # bifurcation diagram: every sample of the trace, the fixed points, the time average
+        r_show = d["r_show"].numpy()
+        bif.plot(np.repeat(x, r_show.shape[1]), r_show.ravel(), "o", color="0.4", ms=0.8,
+                 mew=0, alpha=0.08, rasterized=True)
+        step = max(1, len(x) // 60)                             # ~60 markers across
+        for sc in d["scan"][::step]:
+            for r, n_un in zip(sc["r"][:, 0].tolist(), sc["n_unstable"].tolist()):
+                stable = n_un == 0
+                bif.plot(sc["value"], r, "o", ms=3, mew=0.7, color=c_st if stable else c_un,
+                         mfc=c_st if stable else "none")
+        bif.plot(x, d["r_mean"][:, 0], color="k")
+        bif.set_yscale("log")
+        bif.set_ylabel(rf"$r_{{{g.setup.pops[0]}}}$ (Hz)")
+        bif.set_xlabel(g.label)
+        bif.legend(handles=[
+            plt.Line2D([], [], color=c_st, marker="o", ls="none", ms=3,
+                       label="fixed point, stable"),
+            plt.Line2D([], [], color=c_un, marker="o", ls="none", ms=3, mfc="none",
+                       label="fixed point, unstable"),
+            plt.Line2D([], [], color="k", label="time average")],
+            frameon=False, loc="best", fontsize=6)
+
+        for a in (top, ax, bif):
+            for b in d["bifs"]:
+                a.axvline(b["value"], color="w" if a is top else "k", ls="--", lw=0.7)
+            for v in set(g.presets.values()):
+                a.axvline(v, color="w" if a is top else "0.5", ls=":", lw=0.6)
+        for v in set(g.presets.values()):   # points sharing a value share a label
+            pn = " = ".join(n.rsplit(".", 1)[-1] for n, u in g.presets.items() if u == v)
+            top.annotate(pn, (v, s.t_show), fontsize=6, rotation=90, va="top", ha="right",
+                         color="w", xytext=(-1.5, -2), textcoords="offset points")
+    return fig
+
+
+def traces(s, d: dict, g, classes) -> plt.Figure:
+    """ The last t_show ms of r of the first population read two ways: its power spectrum
+    against the cut (top; mean removed, Hann window, each value scaled to its own peak, so the
+    colour shows where the power sits, not how much there is), and the time series at each
+    point of the cut (below), lettered as on the spectrum. """
+    x = d["values"].numpy()
+    r = d["r_show"].double()
+    pop = g.setup.pops[0]
+    win = torch.hann_window(r.shape[1], periodic=False, dtype=r.dtype)
+    P = torch.fft.rfft((r - r.mean(1, keepdim=True)) * win).abs() ** 2
+    f = torch.fft.rfftfreq(r.shape[1], d=s.dt / 1e3).numpy()       # Hz
+    P = (P / P.amax(1, keepdim=True).clamp(min=1e-300)).clamp(min=1e-4).numpy()  # flat: dark
+    fmax = min(F_MAX, float(f[-1]))
+    keep = f <= fmax
+    pts = sorted({v: n for n, v in g.presets.items()}.items())      # value: a name there
+    names = {v: " = ".join(n.rsplit(".", 1)[-1] for n, u in g.presets.items() if u == v)
+             for v, _ in pts}
+    n_col = 2
+    n_row = (len(pts) + n_col - 1) // n_col
+    fig = plt.figure(figsize=(10, 3.4 + 1.7 * n_row), constrained_layout=True)
+    gs = fig.add_gridspec(1 + n_row, n_col, height_ratios=[2.2] + [1] * n_row)
+    top = fig.add_subplot(gs[0, :])
+    fig.suptitle(f"{s.system}: r_{pop} along {g.label} through {g.sw.at}, last {s.t_show:g} ms "
+                 f"of each run  ·  dt = {s.dt:g} ms, {s.ic} start", fontsize=9)
+    im = top.pcolormesh(x, f[keep], P[:, keep].T, cmap="magma", shading="nearest",
+                        norm=LogNorm(vmin=1e-4, vmax=1), rasterized=True)
+    fig.colorbar(im, ax=top, pad=0.01, aspect=15).set_label("power / its peak")
+    top.plot(x, 1e3 / d["period"].numpy(), ".", color="c", ms=1.5, label="1 / period")
+    top.legend(fontsize=7, loc="upper left", frameon=False, labelcolor="c")
+    top.set_ylim(0, fmax)
+    top.set_ylabel("frequency (Hz)")
+    top.set_xlabel(g.label)
+    top.set_title(f"power spectrum of r_{pop} (resolution {1e3 / s.t_show:g} Hz; "
+                  "dark everywhere: no oscillation)", fontsize=8, pad=12)
+    for b in d["bifs"]:
+        top.axvline(b["value"], color="w", ls="--", lw=0.7)
+    for i, (v, _) in enumerate(pts):
+        top.axvline(v, color="c", ls=":", lw=0.8)
+        top.annotate("abcdefghij"[i], (v, fmax), color="c", fontsize=8, ha="center", va="bottom",
+                     annotation_clip=False)
+
+    t = np.arange(r.shape[1]) * s.dt
+    for i, (v, _) in enumerate(pts):
+        k = int(np.abs(x - v).argmin())
+        ax = fig.add_subplot(gs[1 + i // n_col, i % n_col])
+        ax.plot(t, r[k].numpy(), color="k", lw=0.8)
+        ax.set_ylim(0, 1.1 * float(r[k].max()) + 1e-9)
+        per = float(d["period"][k])
+        ax.set_title(f"({'abcdefghij'[i]}) {names[v]}, {g.sw.axis} = {x[k]:.4g}: {classes[k]}"
+                     + (f", period {per:.3g} ms" if not np.isnan(per) else ""), fontsize=8, loc="left")
+        ax.set_ylabel(f"r_{pop} (Hz)")
+        if i // n_col == n_row - 1 or i + n_col >= len(pts):
+            ax.set_xlabel("t (ms, last of the run)")
+    return fig
+
+
 def plot(s, d: dict) -> None:
     g = cut(s)
     CUT, FIXED, PRESETS, POPS, T_SHOW = g.sw, g.fixed, g.presets, g.setup.pops, s.t_show
@@ -246,6 +366,9 @@ def plot(s, d: dict) -> None:
     fig.tight_layout()
 
     io.save_figs({"sweep": fig}, __file__, figs_sub(s))
+    io.save_figs({"sweep_traces": traces(s, d, g, classes)}, __file__, figs_sub(s))
+    io.save_figs({"sweep_paper": paper(s, d, g, classes)}, __file__, figs_sub(s),
+                 ext="pdf", dpi=300)
     if show:
         plt.show()
 

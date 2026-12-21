@@ -10,6 +10,12 @@ from pathlib import Path
 import torch
 
 POP_COLORS = {"E": "C3", "I": "C0", "tot": "k"}
+# matplotlib settings of the paper figures: STIX to match the LaTeX text, sized for a 6 in
+# text width
+PAPER_RC = {"font.family": "STIXGeneral", "mathtext.fontset": "stix", "font.size": 8,
+            "axes.labelsize": 8, "axes.titlesize": 8, "legend.fontsize": 7,
+            "xtick.labelsize": 7, "ytick.labelsize": 7, "lines.linewidth": 1.0,
+            "lines.markersize": 3.5}
 
 
 def _stable(v):
