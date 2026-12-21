@@ -158,6 +158,64 @@ def profile(R: dict, name: str, hazard: str, dts, pops: tuple, p0: str):
     return fig
 
 
+def paper(V: dict, dts, hazards, pop: str, dt_mark: float = 0.1):
+    """ The figure for the paper: per point (one panel each), the relative error of sigma
+    (solid) and of the mean rate (dashed) against dt, log-log, each kernel against its own
+    Richardson limit (limit). Where sigma's limit is zero (a fixed point) sigma / r_mean is
+    drawn instead, in nats per spike. Guides proportional to dt and dt^2; dt_mark, the step of
+    the sweeps and maps, as a vertical line. V[name][hazard][pop] as plot builds it. """
+    colors = {"cloglog": "#0072B2", "logit": "#D55E00"}      # Okabe-Ito blue, vermillion
+    d = torch.tensor(dts, dtype=torch.float64)
+    with plt.rc_context(io.PAPER_RC):
+        fig, axs = plt.subplots(1, len(V), figsize=(6.0, 2.3), sharex=True,
+                                constrained_layout=True, squeeze=False)
+        axs = axs[0]
+        for ax, (name, Vn) in zip(axs, V.items()):
+            lo = []
+            for hazard in hazards:
+                v, kern = Vn[hazard][pop], hazard.removeprefix("poisson_")
+                c, face = colors[kern], colors[kern] if kern == "cloglog" else "white"
+                for k, ls in (("sigma", "-"), ("r_mean", "--")):
+                    x = torch.tensor(v[k], dtype=torch.float64)
+                    lim, _, why = limit(v[k], v["atol"][k])
+                    if why == "zero":                   # a fixed point: sigma per spike
+                        err = x.abs() / torch.tensor(v["r_mean"], dtype=torch.float64)
+                    else:
+                        err = (x - lim).abs() / abs(lim)
+                    ok = err > 0                        # the limit itself, when converged
+                    ax.plot(d[ok], err[ok], ls, marker="o", color=c, mfc=face, mew=0.8)
+                    lo.append(float(err[ok].min()))
+            # guides from the finest step over two halvings, below the data
+            g = d[-3:]
+            y0 = min(lo) / 12
+            for q, va in ((1, "top"), (2, "bottom")):
+                ax.plot(g, y0 * (g / g[-1]) ** q, ":", color="0.4", lw=0.8)
+                ax.text(g[0], y0 * (g[0] / g[-1]) ** q,
+                        r" $\propto\Delta t$" if q == 1 else r" $\propto\Delta t^2$",
+                        fontsize=6, color="0.3", va=va, ha="left")
+            if any(limit(Vn[h][pop]["sigma"], Vn[h][pop]["atol"]["sigma"])[2] == "zero"
+                   for h in hazards):
+                ax.text(0.04, 0.5, "σ: per spike, σ / r̄\n(nats; limit 0)", fontsize=6,
+                        color="0.3", transform=ax.transAxes, va="center")
+            ax.axvline(dt_mark, color="0.7", lw=0.6, zorder=0)
+            ax.set_xscale("log")
+            ax.set_yscale("log")
+            ax.set_xticks([1 / 32, 1 / 8, 1 / 2, 2], ["1/32", "1/8", "1/2", "2"])
+            ax.minorticks_off()
+            ax.set_xticks([], minor=True)
+            ax.set_title(name.rsplit(".", 1)[-1])
+            ax.set_xlabel(r"$\Delta t$ (ms)")
+        axs[0].set_ylabel(r"relative error $|X - X^*|\,/\,X^*$")
+        H = [plt.Line2D([], [], color=colors[k], marker="o", ls="none",
+                        mfc=colors[k] if k == "cloglog" else "white", label=k)
+             for k in (h.removeprefix("poisson_") for h in hazards)]
+        S = [plt.Line2D([], [], color="k", ls=ls, label=lab)
+             for ls, lab in (("-", r"$\sigma$"), ("--", r"$\bar r$"))]
+        fig.legend(handles=H + S, frameon=False, loc="outside upper center", ncol=4,
+                   handlelength=1.6)
+    return fig
+
+
 def plot(s, data: dict) -> None:
     SETUP = SETUPS[s.system]
     POINTS = {n: SETUP.point(n) for n in s.preset}
@@ -165,7 +223,7 @@ def plot(s, data: dict) -> None:
     POPS = SETUP.pops + (("tot",) if len(SETUP.pops) > 1 else ())
     P0, AGG = POPS[0], POPS[-1]   # P0's cycles set the window and the phase; AGG is drawn
     runs = dict(zip(units(s), data["run"]))
-    figs, lines = {}, []
+    figs, lines, VV = {}, [], {}
 
     def out(x=""):
         print(x)
@@ -258,6 +316,7 @@ def plot(s, data: dict) -> None:
             if i == len(POINTS) - 1:
                 ax.set_xlabel("dt (ms)")
         axs[i, 0].set_ylabel(name)
+        VV[name] = V
     axs[0, 0].legend(fontsize=8)
     fig.suptitle(f"{s.system} mean field, population {AGG}: dt convergence of each kernel "
                  f"(★ = Richardson limit; {s.ic} start, T_equi {s.t_equi:g} ms, T_meas "
@@ -265,6 +324,8 @@ def plot(s, data: dict) -> None:
     fig.tight_layout()
 
     io.save_figs({"dt_convergence": fig} | figs, __file__, s.system, dpi=120)
+    io.save_figs({"dt_convergence_paper": paper(VV, DTS, HAZARDS, AGG)}, __file__, s.system,
+                 ext="pdf")
     (io.fig_dir(__file__, s.system) / "tables.txt").write_text(
         f"dt_convergence.py, {s.system}; mean field only; {tuple(HAZARDS)}; {s.ic} start; "
         f"dt {tuple(DTS)}; T_equi {s.t_equi:g} ms, T_meas {s.t_meas:g} ms; averages over whole "
