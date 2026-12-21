@@ -1,0 +1,159 @@
+""" Mean-field continuation along a stretch of one sweep of rdme.setups: up and down the cut, each
+value starting from the state the previous value ended in, to follow the branches a single
+start misses and the hysteresis between them. Mean field only, at one dt.
+
+Each direction is `chains` interleaved chains run as one batch: chain c visits the values c,
+c + chains, c + 2 chains, ... of the n-point grid over [lo, hi] (from the top going down), so
+one step moves the cut by `chains` grid spacings. The first value of each chain starts from
+--ic. The whole stretch shares one age grid (the largest Q on it), so a state carries over
+unchanged from one value to the next.
+
+Per value, as in sweep.py: t_equi of settling, then t_meas measured; the rate (mean, min, max)
+and the entropy production over whole cycles of r_E, and the attractor class. Once both
+directions are in, the fixed points over the grid (stability.scan_cut, in post).
+
+    uv run scripts/continuation.py run --sweep f3fast.J --lo 340 --hi 620
+    uv run scripts/continuation.py plot --sweep f3fast.J --lo 340 --hi 620
+
+(rdme.runs.cli: `list` for the names, `-h` per subcommand for the options.) """
+
+import time
+
+import matplotlib.pyplot as plt
+import numpy as np
+import torch
+
+import rdme.analysis as an
+import rdme.equations as eq
+import rdme.stability as stab
+from rdme.runs import cli, io
+from rdme.setups import SYSTEMS as SETUPS
+
+# ── Defaults ──────────────────────────────────────────────────────────────────
+
+DEFAULTS = dict(
+    system="E1", sweep="f3fast.J",
+    lo=340.0, hi=620.0,         # the stretch of the cut, in its own units
+    n=240,                      # values on it, a multiple of chains
+    chains=8,                   # interleaved chains per direction; a step is chains spacings
+    hazard="poisson_cloglog",
+    ic="silent",                # the start of each chain's first value
+    tol=1e-2,                   # age-grid truncation
+    dt=0.1,                     # ms
+    t_equi=2000.0,              # ms per value; from its neighbour's state a value starts near
+                                # its attractor, except where the branch it was on ends
+    t_meas=1000.0,              # ms; sigma is averaged over whole cycles
+    device="cuda" if torch.cuda.is_available() else "cpu",
+)
+DIRECTIONS = ("up", "down")
+show = False   # open the figures at the end; they are saved either way
+
+
+def options(p):
+    p.add_argument("--lo", type=float, default=DEFAULTS["lo"])
+    p.add_argument("--hi", type=float, default=DEFAULTS["hi"])
+    p.add_argument("--n", type=int, default=DEFAULTS["n"], help="values, a multiple of chains")
+    p.add_argument("--chains", type=int, default=DEFAULTS["chains"])
+    p.add_argument("--ic", choices=eq.INITIAL_CONDITIONS, default=DEFAULTS["ic"])
+
+
+def grid(s) -> torch.Tensor:
+    assert s.n % s.chains == 0, f"n = {s.n} is not a multiple of chains = {s.chains}"
+    return torch.linspace(s.lo, s.hi, s.n, dtype=torch.float64)
+
+
+def build(s, Q: int | None = None):
+    """ The sweep's batch at values v, on age grid Q (None: its own). """
+    return lambda v, device: SETUPS[s.system].cut_batch(s.sweep, v, dt=s.dt, hazard=s.hazard,
+                                                        device=device, tol=s.tol, ic=s.ic, Q=Q)
+
+
+def units(s) -> list[range]:
+    return [range(i, i + 1) for i in range(len(DIRECTIONS))]
+
+
+# ── Simulation ────────────────────────────────────────────────────────────────
+
+def compute(s, idx: range) -> dict:
+    """ One direction: the steps in order, each one value per chain. """
+    direction = DIRECTIONS[idx.start]
+    setup = SETUPS[s.system]
+    vals = grid(s)
+    Q = build(s)(vals, "cpu").Q                       # the stretch's one age grid
+    order = torch.arange(s.n) if direction == "up" else torch.arange(s.n - 1, -1, -1)
+    steps, prev, outs = order.view(-1, s.chains), None, []
+    t0 = time.time()
+    for i, row in enumerate(steps):
+        mf = build(s, Q)(vals[row], s.device)
+        if prev is not None:
+            for k in ("p", "S", "z", "m"):
+                setattr(mf, k, getattr(prev, k).clone())
+        mf.trajectory(T=eq.n_steps(s.t_equi, s.dt, name="t_equi"), pb=False)
+        tr = mf.entropy_trajectory(T=eq.n_steps(s.t_meas, s.dt, name="t_meas"), pb=False)
+        r, sg = an.per_second(tr, s.dt)
+        o = an.cycle_summary(r, sg, s.dt)
+        o["attractor"] = stab.classify_attractor(r[..., :len(setup.pops)])
+        o["values"] = vals[row]
+        outs.append(o)
+        prev = mf
+        print(f"  {direction} step {i + 1}/{len(steps)} at {float(vals[row[0]]):.1f}: "
+              f"{time.time() - t0:.0f} s", flush=True)
+    out = {k: (torch.cat([o[k] for o in outs]) if torch.is_tensor(outs[0][k])
+               else [x for o in outs for x in o[k]]) for k in outs[0]}
+    out["direction"] = [direction] * s.n
+    return out
+
+
+def post(s, data: dict) -> dict:
+    """ The fixed points over the grid. """
+    return data | {"scan": stab.scan_cut(build(s), grid(s).tolist(), device=s.device)}
+
+
+# ── Plot ──────────────────────────────────────────────────────────────────────
+
+COLORS = {"up": "#D55E00", "down": "#0072B2"}       # Okabe-Ito vermillion, blue
+
+
+def plot(s, d: dict) -> None:
+    setup = SETUPS[s.system]
+    sw = setup.sweeps[s.sweep]
+    label = setup.axes[sw.axis].label
+    x_fp = np.array([sc["value"] for sc in d["scan"]])
+    dirs = np.array(d["direction"])
+    fig, axs = plt.subplots(3, 1, sharex=True, figsize=(9, 8), constrained_layout=True)
+    fig.suptitle(f"{s.system}: continuation along {label} through {sw.at}  ·  {s.hazard}, "
+                 f"dt = {s.dt:g} ms, {s.chains} chains (step {(s.hi - s.lo) / (s.n - 1) * s.chains:.3g}),"
+                 f" T_equi {s.t_equi:g} + T_meas {s.t_meas:g} ms per value", fontsize=9)
+    for direction in DIRECTIONS:
+        m = dirs == direction
+        x = d["values"].numpy()[m]
+        o = np.argsort(x)
+        kw = dict(color=COLORS[direction], lw=1.2, ls="-" if direction == "up" else "--",
+                  label=f"{direction} ({'→' if direction == 'up' else '←'})")
+        axs[0].plot(x[o], d["r_mean"][m, 0].numpy()[o], **kw)
+        axs[1].plot(x[o], d["r_max"][m, 0].numpy()[o], **kw)
+        axs[2].plot(x[o], d["sigma"][m, -1].numpy()[o], **kw)
+    for sc, xv in zip(d["scan"], x_fp):          # every fixed point, filled where stable
+        for r, n_un in zip(sc["r"][:, 0].tolist(), sc["n_unstable"].tolist()):
+            axs[0].plot(xv, r, "o", ms=1.5, color="0.4", mfc="0.4" if n_un == 0 else "none",
+                        mew=0.5)
+    axs[0].plot([], [], "o", ms=3, color="0.4", label="fixed point (filled: stable)")
+    axs[0].set_ylabel(f"mean r_{setup.pops[0]} (Hz)")
+    axs[1].set_ylabel(f"peak r_{setup.pops[0]} (Hz)")
+    axs[2].set_ylabel("σ (nats / neuron / s)")
+    for a in axs[:2]:
+        a.set_yscale("log")
+    axs[2].set_yscale("symlog", linthresh=0.1)
+    axs[2].set_ylim(bottom=0)
+    for a in axs:
+        a.grid(alpha=0.3)
+    axs[0].legend(fontsize=8, frameon=False)
+    axs[2].set_xlabel(label)
+    io.save_figs({"continuation": fig}, __file__, f"{s.system}-{s.sweep}-{s.lo:g}-{s.hi:g}")
+    if show:
+        plt.show()
+
+
+if __name__ == "__main__":
+    cli.main(__file__, DEFAULTS, units=units, compute=compute, plot=plot, post=post,
+             options=options)
