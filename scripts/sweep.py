@@ -13,6 +13,12 @@ Values next to the Hopf point relax too slowly to reach their attractor within t
 are classed by stability.resolve_settling, and hatched on the rate and sigma rows, whose
 numbers there are averages over a transient.
 
+--ic picks the start, the same at every value unless said: silent or random (the model's);
+fp, each value's own highest fixed point with its rate 1 % up, to tell its basin from the
+silent start's; from:<value>, the state a silent start reaches at that value of the cut after
+t_equi, at every value, to follow that attractor along the cut. Each start has its own cache
+file (ic is a setting) and its own figure folder.
+
     uv run scripts/sweep.py run --sweep f3det.J
     uv run scripts/sweep.py plot --sweep f3det.J
 
@@ -52,6 +58,25 @@ DEFAULTS = dict(
     device="cuda" if torch.cuda.is_available() else "cpu",
 )
 show = False   # open the figures at the end; they are saved either way
+FP_NUDGE = 0.01   # --ic fp: the fixed point's overlaps scaled by 1 + FP_NUDGE
+
+
+def ic_arg(v: str) -> str:
+    if v.startswith("from:"):
+        float(v.removeprefix("from:"))          # a ValueError is argparse's error message
+    elif v not in (*eq.INITIAL_CONDITIONS, "fp"):
+        raise ValueError(v)
+    return v
+
+
+def options(p):
+    p.add_argument("--ic", type=ic_arg, default=DEFAULTS["ic"],
+                   help="silent | random | fp | from:<value of the cut>")
+
+
+def figs_sub(s) -> str:
+    """ The figure folder: the silent start's keeps the plain name. """
+    return f"{s.system}-{s.sweep}" + ("" if s.ic == "silent" else f"-{s.ic.replace(':', '')}")
 
 
 # ── The cut ───────────────────────────────────────────────────────────────────
@@ -85,14 +110,23 @@ def compute(s, idx: range) -> dict:
     """ One tile: the run at each value, and its fixed points. """
     setup = SETUPS[s.system]
     values = setup.cut_points(s.sweep)[idx.start:idx.stop]
-    mf = setup.cut_batch(s.sweep, values, dt=s.dt, hazard=s.hazard, device=s.device, ic=s.ic,
-                         tol=s.tol)
+    mf = setup.cut_batch(s.sweep, values, dt=s.dt, hazard=s.hazard, device=s.device,
+                         ic=s.ic if s.ic in eq.INITIAL_CONDITIONS else "silent", tol=s.tol)
+    scan = stab.scan_cut(build(s), values.tolist(), device=s.device, leading=True)
+    if s.ic == "fp":
+        mf.set_state(torch.stack([sc["m"][-1] for sc in scan]) * (1 + FP_NUDGE))
+    elif s.ic.startswith("from:"):
+        ref = setup.cut_batch(s.sweep, torch.tensor([float(s.ic.removeprefix("from:"))]),
+                              dt=s.dt, hazard=s.hazard, device=s.device, tol=s.tol, Q=mf.Q)
+        ref.trajectory(T=eq.n_steps(s.t_equi, s.dt, name="t_equi"), pb=False)
+        for k in ("p", "S", "z", "m"):
+            setattr(mf, k, getattr(ref, k).expand_as(getattr(mf, k)).clone())
     mf.trajectory(T=eq.n_steps(s.t_equi, s.dt, name="t_equi"), pb=False)
     tr = mf.entropy_trajectory(T=eq.n_steps(s.t_meas, s.dt, name="t_meas"), pb=False)
     r, sg = an.per_second(tr, s.dt)                                     # (B, T, P)
     out = an.cycle_summary(r, sg, s.dt)
     out["attractor"] = stab.classify_attractor(r[..., :len(setup.pops)])
-    out["scan"] = stab.scan_cut(build(s), values.tolist(), device=s.device, leading=True)
+    out["scan"] = scan
     out |= {"values": values, "Q": torch.full((len(values),), mf.Q),
             "r_show": r[:, -eq.n_steps(s.t_show, s.dt, name="t_show"):, 0].float()}
     print(f"  values {idx.start}..{idx.stop - 1}: Q = {mf.Q}", flush=True)
@@ -211,10 +245,11 @@ def plot(s, d: dict) -> None:
         ax.legend(fontsize=7, ncol=2)
     fig.tight_layout()
 
-    io.save_figs({"sweep": fig}, __file__, f"{s.system}-{s.sweep}")
+    io.save_figs({"sweep": fig}, __file__, figs_sub(s))
     if show:
         plt.show()
 
 
 if __name__ == "__main__":
-    cli.main(__file__, DEFAULTS, units=units, compute=compute, plot=plot, post=post)
+    cli.main(__file__, DEFAULTS, units=units, compute=compute, plot=plot, post=post,
+             options=options)
