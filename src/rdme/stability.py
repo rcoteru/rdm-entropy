@@ -28,7 +28,9 @@ Devices (RTX 4070 SUPER): batched work belongs on the GPU.
     chunks of NEWTON_CHUNK, which halve on out-of-memory (run_chunked).
   - The characteristic equation (2026-12-11, dt = 0.1): count_unstable 20 / 35 ms per system
     (E1 / E-I) on the GPU against 270 / 650 ms on the CPU; leading_root 0.4 / 0.5 s against
-    2.2 / 11 s.
+    2.2 / 11 s. Warm-started from a neighbour's root (2026-12-22, E-I): 0.13 s against 1.7 s
+    cold on the GPU (dt = 0.1), 0.8 s against 7.7 s on the CPU (dt = 0.2); scan_cut with
+    `leading` ~0.7 s per cell on the GPU, fixed points and counts included.
 Every function runs on the device of the tensors (or the model) it is given; the scan helpers
 take the device as an argument. """
 
@@ -454,59 +456,126 @@ def char_roots(c: dict, s: torch.Tensor, tol: float = 1e-12, maxiter: int = 50,
     return s, ok
 
 
-def leading_root(c: dict, n_starts: int = 32, chunk: int = 1024, tol: float = 1e-12,
-                 max_lower: int = 4) -> dict:
+# Below the isolated roots lies a band of roots that belong to the age grid, not to the model:
+# where the age sums of char_matrix converge slowly (roughly mu below -(1/tau_m + the tail
+# hazard)), cutting them at Q dt moves roots by O(1), and they are dense (thousands within
+# 0.03 /ms of the band's top, E-I at tau_m = 40). Measured 2026-12-22 on E-I and E1 at dt = 0.1:
+# the top of the band sits 0.04 to 0.11 /ms below zero, never near a Hopf; the isolated roots
+# above it do not move with Q (a Hopf to 1e-8 from Q to 3Q). E1 at J = 0 (f3, f3det) has no
+# isolated root above it at all. A root is told apart by moving the cut: on the grid cut at
+# SHIFT_FRAC Q (tail mass lumped into the new last bin, as the model lumps it) Newton from a
+# root of the model stays within ~1e-6 of it, 2 % for a pair just above the band; a band root
+# moves 7-13 %. MAX_SHIFT sits between.
+SHIFT_FRAC = 0.75
+MAX_SHIFT = 0.04
+
+
+def _cut_grid(c: dict, frac: float) -> dict:
+    """ char_data c on its age grid cut to ceil(frac Q) bins, the mass beyond lumped into the
+    last bin. """
+    q = math.ceil(frac * c["Phi"].shape[-1])
+    d = dict(c) | {k: c[k][..., :q] for k in ("Phi", "dPhi", "psi", "e")}
+    d["p"] = torch.cat([c["p"][..., :q - 1], c["p"][..., q - 1:].sum(-1, keepdim=True)], -1)
+    return d
+
+
+def _grid_shift(c: dict, s: torch.Tensor, tol: float) -> float:
+    """ How far the root s moves, relative to |s|, when the age grid is cut (_cut_grid); inf
+    if Newton loses it. """
+    s2, ok = char_roots(_cut_grid(c, SHIFT_FRAC), s.reshape(1), tol=tol)
+    return float((s2[0] - s).abs() / s.abs().clamp_min(1e-300)) if bool(ok[0]) else math.inf
+
+
+def leading_root(c: dict, start: complex | None = None, n_starts: int = 32, chunk: int = 1024,
+                 tol: float = 1e-12, max_lower: int = 4) -> dict:
     """ The leading eigenvalue of ONE system (char_data unbatched): mu (1/ms), omega (rad/ms,
-    >= 0; the spectrum is closed under conjugation) and s = (mu + i omega) dt.
+    >= 0; the spectrum is closed under conjugation), s = (mu + i omega) dt, and "shift", how far
+    it moves when the age grid is cut (_grid_shift). When the root at the top of the spectrum
+    moves more than MAX_SHIFT it belongs to the grid's band, not to the model: there is no
+    isolated mode, and mu, omega and s are NaN (shift is kept).
+
+    `start`, an s near the answer (a neighbouring system's root, on a sweep), is tried first:
+    Newton from it, kept if it passes the checks below; else the search.
 
     Newton alone does not find it: det D has degree ~M Q in w and oscillates, and the basin of
     a given root is narrow (E1 f3det, J = 155: 256 starts on the unit circle all missed the
     leading pair at omega dt = 0.0069). So: raise a line Re s = mu_p dt until count_unstable
-    finds no root above it (from mu_p = 1e-3 /ms, doubling). Every root is then below the line and the leading one is the
-    closest, and |f/f'| estimates that distance, so Newton starts from the n_starts points of
-    a fine grid on the line where it is smallest. The result is checked by the count: exactly
-    one real root or one pair just below it. When the line is far above the leading root and
-    others crowd behind it, Newton can land on one of those: the line is then bisected down
-    towards the leading root (count_unstable, keeping none above it) and Newton restarted, up
-    to max_lower times; then ValueError. """
+    finds no root above it (from mu_p = 1e-3 /ms, doubling). Every root is then below the line
+    and the leading one is the closest, and |f/f'| estimates that distance, so Newton starts
+    from the n_starts points of a fine grid on the line where it is smallest. The result is
+    checked by the count: exactly one real root or one pair just below it. When the line is far
+    above the leading root and others crowd behind it, Newton can land on one of those (or on
+    none): the line is then bisected down towards the leading root (count_unstable, keeping
+    none above it) and Newton restarted, up to max_lower times; then ValueError. """
     dt, (M, Q) = c["dt"], c["Phi"].shape[-2:]
+    dev = c["Phi"].device
+    nan = dict(mu=math.nan, omega=math.nan, s=complex(math.nan, math.nan))
+
+    def checked(s: torch.Tensor) -> dict | None:
+        """ The answer if s is the leading root by the count, else None. """
+        s = torch.complex(s.real, s.imag.abs())
+        mu, omega = float(s.real) / dt, float(s.imag) / dt
+        want = 1 if omega * dt < 1e-9 or abs(omega * dt - math.pi) < 1e-9 else 2
+        if count_unstable(c, mu - 1e-6 * max(1.0, abs(mu)), check=True) != want:
+            return None
+        shift = _grid_shift(c, s, tol)
+        return (dict(mu=mu, omega=omega, s=complex(s)) if shift <= MAX_SHIFT else nan) \
+            | dict(shift=shift)
+
+    if start is not None and not math.isnan(complex(start).real):
+        s, ok = char_roots(c, torch.tensor([complex(start)], dtype=torch.complex128,
+                                           device=dev), tol=tol)
+        if bool(ok[0]) and (out := checked(s[0])) is not None:
+            return out
     mu_p = 1e-3                     # not 0: at a bifurcation a root sits on the unit circle
     while count_unstable(c, mu_p) > 0:
         mu_p *= 2
     th = torch.linspace(0.0, math.pi, 4 * M * Q, dtype=torch.float64)
     for _ in range(max_lower + 1):
-        s = torch.complex(torch.full_like(th, mu_p * dt), th).to(c["Phi"].device)
+        s = torch.complex(torch.full_like(th, mu_p * dt), th).to(dev)
         dist = torch.cat([(f[0] / f[1]).abs() for f in (char_det(c, s[i:i + chunk])
                                                         for i in range(0, len(s), chunk))])
         s, ok = char_roots(c, s[dist.argsort()[:n_starts]], tol=tol)
         s = s[ok]
-        s = torch.complex(s.real, s.imag.abs())
-        lead = s[s.real.argmax()]
-        mu, omega = float(lead.real) / dt, float(lead.imag) / dt
-        want = 1 if omega * dt < 1e-9 or abs(omega * dt - math.pi) < 1e-9 else 2
-        got = count_unstable(c, mu - 1e-6 * max(1.0, abs(mu)))
-        if got == want:
-            return dict(mu=mu, omega=omega, s=lead)
+        if len(s):
+            lead = s[s.real.argmax()]
+            if (out := checked(lead)) is not None:
+                return out
+            lo = float(lead.real) / dt
+        else:
+            lo = mu_p - 0.1         # Newton converged nowhere: lower the line all the same
         # missed: the leading root lies between mu and the line, which is far above it (a
         # stable point deep in the left half-plane, the roots crowded behind the leading one).
         # Bisect the line down towards it, keeping no root above, and start again from there
-        lo = mu
         for _ in range(4):
             mid = 0.5 * (lo + mu_p)
             if count_unstable(c, mid) > 0:
                 lo = mid
             else:
                 mu_p = mid
-    raise ValueError(f"leading_root: {got} roots at or above mu = {mu:.6g}, expected {want}")
+    raise ValueError(f"leading_root: no root passed the count below mu = {mu_p:.6g} /ms")
 
 
 def count_unstable(c: dict, mu: float = 0.0, n_theta: int = 4096, chunk: int = 1024,
-                   max_refine: int = 30) -> int:
+                   max_refine: int = 30, check: bool = False) -> int:
     """ The number of eigenvalues of ONE system with growth rate above mu (1/ms), each
     conjugate pair counting twice, by the argument principle: the winding of det D(w) on
     |w| = e^{-mu dt} (docs/characteristic_equation.md §4). Starts from n_theta points and
     bisects every interval whose phase step exceeds pi/4, so a root close to the circle is
-    resolved rather than skipped; raises if max_refine rounds do not suffice. """
+    resolved rather than skipped; raises if max_refine rounds do not suffice. Inside the band
+    below the isolated roots (see SHIFT_FRAC) the roots are denser than the samples and the
+    phase can turn a whole 2 pi between two of them unseen: the count there comes out short,
+    even negative (E-I at tau_m = 40, mu = -0.13 /ms: -22 at n_theta = 4096, 5182 at 131072).
+    `check` doubles n_theta until two counts agree, up to 64 times the start; then ValueError.
+    Twice the cost or more: for a contour that may run through the band. """
+    if check:
+        k = count_unstable(c, mu, n_theta, chunk, max_refine)
+        for _ in range(6):
+            n_theta *= 2
+            k, prev = count_unstable(c, mu, n_theta, chunk, max_refine), k
+            if k == prev:
+                return k
+        raise ValueError(f"count_unstable: no two counts agree up to n_theta = {n_theta}")
     dev = c["Phi"].device
 
     def det_at(th):        # w = e^{-s} counterclockwise on |w| = e^{-mu dt}
@@ -542,7 +611,9 @@ def scan_cut(build: Callable[[torch.Tensor, str], object], values: Sequence[floa
     """ Every fixed point and its stability at each value of a cut, as a list of {"value",
     "m" (R, M), "r" (R, M) Hz, "n_unstable" (R,) long}, roots sorted by the first population;
     with `leading`, also "mu" (R,) 1/ms and "omega" (R,) rad/ms of each one's leading
-    eigenvalue (leading_root: ~0.5 s per root on the GPU, against ~30 ms for the count).
+    eigenvalue, NaN where it has none above the grid's band, its "shift" (R,) and "s" (list of
+    R complex) (leading_root, each started from the previous value's root of the nearest fixed
+    point).
 
     The fixed points come from a batched Newton (fp_sweep, in chunks of `chunk` rows) from
     a lattice over the physical box, plus the reduced starts of an M = 2, w(I→I) = 0 system;
@@ -565,9 +636,15 @@ def scan_cut(build: Callable[[torch.Tensor, str], object], values: Sequence[floa
         o = dict(value=float(vals[b]), m=p, r=p / mf.dt * 1e3,
                  n_unstable=torch.tensor([count_unstable(c) for c in cs], dtype=torch.long))
         if leading:
-            lead = [leading_root(c) for c in cs]
+            # warm starts: the previous value's root of the nearest fixed point
+            prev = out[-1] if out else None
+            starts = [None if prev is None or not len(prev["m"]) else
+                      prev["s"][int((prev["m"] - m).norm(dim=-1).argmin())] for m in p]
+            lead = [leading_root(c, start=s0) for c, s0 in zip(cs, starts)]
             o |= dict(mu=torch.tensor([x["mu"] for x in lead], dtype=torch.float64),
-                      omega=torch.tensor([x["omega"] for x in lead], dtype=torch.float64))
+                      omega=torch.tensor([x["omega"] for x in lead], dtype=torch.float64),
+                      shift=torch.tensor([x["shift"] for x in lead], dtype=torch.float64),
+                      s=[x["s"] for x in lead])
         out.append(o)
     return out
 

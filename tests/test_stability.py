@@ -90,16 +90,50 @@ def test_leading_root_takes_the_leading_of_crowded_pairs():
     assert o["mu"] > 0 and 160.0 < o["omega"] / (2 * math.pi) * 1e3 < 180.0
 
 
-def test_leading_root_far_below_the_line():
-    """ E1 f3 (J = 0, beta = 0.5): a stable fixed point whose leading pair sits near
-    mu = -0.04 /ms, ~0.04 below the first line, with dozens of roots just behind it. Newton
-    from the line missed it by three pairs (2026-12-11). """
+def test_no_leading_root_above_the_band():
+    """ E1 f3 (J = 0, beta = 0.5): the root at the top of the spectrum, near mu = -0.045 /ms,
+    belongs to the age grid's band -- above -0.046 at Q, gone at 2 Q (2026-12-22) -- so there
+    is no isolated mode: NaN, with the shift that says why. """
     E1 = SYSTEMS["E1"]
     mf = E1.mf(**E1.point("f3"), dt=0.1, hazard="poisson_cloglog")
+    o = stab.leading_root(stab.char_data(mf, mf.fixed_points()[0]))
+    assert math.isnan(o["mu"]) and math.isnan(o["omega"])
+    assert o["shift"] > stab.MAX_SHIFT
+
+
+def _ei_fast_inhibition(Q=None):
+    """ E-I through Fig. 5 with tau_s(I) = 10.83, tau_m(I) = 5 (dt = 0.2): a stable pair at
+    ~10.2 Hz, mu ~ -0.04 /ms, the band from ~-0.064 below. """
+    p = SYSTEMS["EI"].point("f5") | dict(tau_s_I=10.8333, tau_m_I=5.0)
+    return SYSTEMS["EI"].batch(**p, dt=0.2, hazard="poisson_cloglog", Q=Q).select(0)
+
+
+@pytest.mark.slow
+def test_leading_root_is_not_a_band_root_on_a_padded_grid():
+    """ The same system on its own grid and on one four times longer: the leading pair either
+    way. On the long grid Newton from the line lands on a band root (115 Hz, mu = -0.067; 136
+    Hz at dt = 0.1 on the grid a batch with tau_m(I) = 40 gave it), and the count at the
+    default n_theta aliased to the 2 that passed it (110 with a finer contour) (2026-12-22). """
+    out = []
+    for Q in (None, 4 * _ei_fast_inhibition().Q):
+        mf = _ei_fast_inhibition(Q)
+        out.append(stab.leading_root(stab.char_data(mf, mf.fixed_points()[0])))
+    for o in out:
+        assert -0.042 < o["mu"] < -0.037
+        assert 10.0 < o["omega"] / (2 * math.pi) * 1e3 < 10.5
+    assert out[1]["mu"] == pytest.approx(out[0]["mu"], rel=0.02)
+
+
+def test_warm_start_is_the_search():
+    """ Started from a nearby root, leading_root gives the search's answer; started from a
+    root that is not the leading one (its conjugate's partner far below), it still does. """
+    mf = _ei_fast_inhibition()
     c = stab.char_data(mf, mf.fixed_points()[0])
-    o = stab.leading_root(c)
-    assert -0.05 < o["mu"] < -0.03
-    assert stab.count_unstable(c, o["mu"] + 1e-6) == 0
+    cold = stab.leading_root(c)
+    warm = stab.leading_root(c, start=cold["s"] * (1 + 1e-3))
+    assert warm["s"] == pytest.approx(cold["s"], abs=1e-12)
+    wrong = stab.leading_root(c, start=complex(-0.08 * mf.dt, 0.3))
+    assert wrong["s"] == pytest.approx(cold["s"], abs=1e-12)
 
 
 def test_characteristic_roots_are_the_dense_eigenvalues(settled):

@@ -363,11 +363,11 @@ def report(s, name: str, mf_run: dict, sm_run: dict) -> None:
         for r, u, w in zip(mf_run["roots"], mf_run["mu"], mf_run["omega"]):
             rates = "  ".join(f"r_{p} {r[k] / dt * 1e3:9.4f}" for k, p in enumerate(POPS))
             print(f"  {rates} Hz   μ {u:+.6f} /ms  f {abs(w) / (2 * math.pi) * 1e3:7.3f} Hz  "
-                  f"({'stable' if u < 0 else 'unstable'})")
+                  f"({'unstable' if u >= 0 else 'stable'})")      # NaN: no isolated mode, stable
 
     figs = {}
     if True:  # cycle, last stretch, sigma against r, age distributions
-        fps = [(r.double() / dt * 1e3, bool(u < 0))                   # ((M,) Hz, stable)
+        fps = [(r.double() / dt * 1e3, not bool(u >= 0))              # ((M,) Hz, stable; NaN mu is)
                for r, u in zip(mf_run["roots"], mf_run["mu"])]
         p_mf, p_sm = mf_run["p"].double(), sm_run["p"].double()
         pops, panels = POPS, None
@@ -388,7 +388,7 @@ def report(s, name: str, mf_run: dict, sm_run: dict) -> None:
                 label='Spin Model')
         ax.plot(r_mf[:, 0], r_mf[:, 1], color='C1', linewidth=1.5, label='Mean Field')
         for r, u in zip(mf_run["roots"], mf_run["mu"]):
-            stable = u < 0
+            stable = not bool(u >= 0)   # NaN: no isolated mode above the band, all of it at mu < 0
             ax.plot(r[0] / dt * 1e3, r[1] / dt * 1e3, marker='o', markersize=9, zorder=3,
                     color='k' if stable else 'C3', markerfacecolor='k' if stable else 'none',
                     linestyle='none',
