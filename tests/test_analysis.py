@@ -132,3 +132,10 @@ def test_entropy_share():
                           torch.ones(5)])
     assert torch.allclose(s[:2], torch.tensor([0.1, 1.0], dtype=torch.float64))
     assert s[2].isnan()
+
+
+def test_cycle_peaks_none_on_a_settled_signal():
+    """ Rounding-level wiggles about a constant are not cycles. """
+    x = 20.0 + 1e-13 * torch.sin(torch.arange(10000, dtype=torch.float64))
+    c = an.cycle_peaks(x, torch.ones_like(x), DT)
+    assert len(c["peak"]) == len(c["ent"]) == 0

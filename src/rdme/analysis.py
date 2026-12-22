@@ -46,17 +46,19 @@ def _up_crossings(x: torch.Tensor) -> torch.Tensor:
     return ((y[:-1] <= 0) & (y[1:] > 0)).nonzero().flatten()
 
 
-def cycle_peaks(x: torch.Tensor, s: torch.Tensor | None = None, dt: float = 1.0
-                ) -> dict[str, torch.Tensor]:
+def cycle_peaks(x: torch.Tensor, s: torch.Tensor | None = None, dt: float = 1.0,
+                rel_tol: float = 1e-9) -> dict[str, torch.Tensor]:
     """ One peak per cycle of `x` (T,), the cycles as cycle_window delimits them (from one
     upward crossing of the mean to the next): "peak", its maximum, refined by the parabola
     through the top sample and its neighbours -- a burst a few steps wide is otherwise sampled
     at a phase that drifts from cycle to cycle, and its sampled heights jitter by a fraction of
     a percent -- and "dur" (ms). With `s` (T,), a rate (per s, e.g. sigma in nats / neuron /
     s), also "ent", its integral over each cycle. Shoulders inside a cycle are not peaks of
-    their own. Empty with fewer than two crossings. """
+    their own. Empty with fewer than two crossings, or when settled: a peak-to-peak below
+    rel_tol of the mean, as in cycle_window (a settled run crosses its mean at rounding level
+    every few steps). """
     up = _up_crossings(x).numpy()
-    if len(up) < 2:
+    if len(up) < 2 or float(x.max() - x.min()) < rel_tol * float(x.mean().abs()):
         empty = torch.zeros(0, dtype=torch.float64)
         return dict(peak=empty, dur=empty) | ({} if s is None else dict(ent=empty))
     y = x.double().numpy()

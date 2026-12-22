@@ -513,7 +513,8 @@ E1 = System(
         # ~2 r* mode (~160 Hz, beta ~1.34), not resolved in dt: it moves to 1.28 at dt = 0.05,
         # cycle sigma ~1.6/9.1/15 at dt 0.2/0.1/0.05, and the attractor reached from silent at
         # beta = 1.9 changes with dt. dt = 0.1 only (phase_map.py, sweep.py, 2026-12-09)
-        Map("f3", ("beta", "J")),
+        # J to 750 for the production map (2026-12-22)
+        Map("f3", ("beta", "J"), ranges=((0.02, 2.0), (0.0, 750.0))),
         # The two timescales. A coarse scan_cut (dt = 0.1, 2026-12-21): one fixed point
         # everywhere (tau_s does not move it; r* 142 Hz at tau_m 5 down to 8 Hz at 40), unstable
         # for tau_s below ~3-6 ms over tau_m ~10-35, the f3det point (3, 20) ~2 ms inside;

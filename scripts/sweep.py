@@ -360,7 +360,9 @@ def entropy(s, d: dict, g, classes) -> plt.Figure:
     axs[0].set_ylabel(f"peak r_{pop} per cycle (Hz)")
     axs[1].set_yscale("symlog", linthresh=0.05)
     axs[1].set_ylabel("entropy per cycle\n(nats / neuron)")
-    axs[2].plot(x, an.entropy_share(d["cyc_ent"]).numpy(), color="k", lw=1)
+    share = an.entropy_share(d["cyc_ent"])
+    share[torch.tensor([c == "async" for c in classes])] = float("nan")       # no cycles
+    axs[2].plot(x, share.numpy(), color="k", lw=1)
     axs[2].axhline(0.1, color="0.5", ls=":", lw=0.8)
     axs[2].set_ylabel("share of the entropy\nin the top 10 % of cycles")
     axs[3].plot(x, d["sigma"][:, -1].numpy(), color="k", lw=1)

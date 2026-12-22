@@ -191,7 +191,9 @@ def plot(s, d: dict) -> None:
                        f"±{stab.LAM_CHAOS * 1e3:g}",
                        SymLogNorm(linthresh=1.0, vmin=-top, vmax=top), "RdBu_r"))
     if "cyc_ent" in d:
-        panels.append((img(an.entropy_share(d["cyc_ent"])),
+        share = an.entropy_share(d["cyc_ent"])
+        share[torch.tensor([c == "async" for c in classes])] = float("nan")   # no cycles
+        panels.append((img(share),
                        "share of the entropy in the top 10 % of cycles",
                        Normalize(vmin=0.1, vmax=1.0), "viridis"))
     ncol = 3 if len(panels) > 4 else 2
