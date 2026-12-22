@@ -24,6 +24,9 @@ from rdme.setups import SYSTEMS as SETUPS
 DEFAULTS = dict(
     system="E1",
     preset=["f3det.J.async", "f3det.J.cycle"],   # a fixed point and a cycle
+    # the points' parameters in rdme.setups: no option, but in the settings, so moving a point
+    # there names another cache file
+    points=lambda s: {n: SETUPS[s["system"]].point(n) for n in s["preset"]},
     hazard="poisson_cloglog",
     ic="silent",                # the same start for both models
     age_max=25.0,               # ms, only read by the "random" start

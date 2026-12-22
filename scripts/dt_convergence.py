@@ -37,6 +37,9 @@ DEFAULTS = dict(
     # the system's RUNS unless given
     preset=lambda s: RUNS[s["system"]]["points"],
     dts=lambda s: RUNS[s["system"]]["dts"],
+    # the points' parameters in rdme.setups: no option, but in the settings, so moving a point
+    # there names another cache file
+    points=lambda s: {n: SETUPS[s["system"]].point(n) for n in s["preset"]},
     t_equi=10000.0,             # ms; f3fast sits on its unstable fixed point until ~5 s from
                                 # the silent start, and reaches its cycle at ~6.5 s (2026-12-11)
     t_meas=2000.0,              # ms; sigma is averaged over whole cycles
