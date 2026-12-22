@@ -248,3 +248,14 @@ def test_the_fold_curve_separates_one_fixed_point_from_three():
     E = float(U[0] * 40.0)
     assert 12.0 < E < 13.0
     assert sorted((len(at(E - 0.02).fixed_points()), len(at(E + 0.02).fixed_points()))) == [1, 3]
+
+
+@pytest.mark.slow
+def test_band_pairs_sharing_a_real_part_give_nan():
+    """ E-I f5 at w(E→I) = 900, w(E→E) = 120 (r_E ~ 4 Hz) on the grid of the phase-map batch it
+    sat in (Q = 2137, dt = 0.1): the top of its spectrum is two band pairs at mu = -0.0506,
+    which never pass the count; leading_root raised (2026-12-22). """
+    p = SYSTEMS["EI"].point("f5") | dict(w_EI=900.0, w_EE=120.0)
+    mf = SYSTEMS["EI"].batch(**p, dt=0.1, hazard="poisson_cloglog", Q=2137).select(0)
+    o = stab.leading_root(stab.char_data(mf, mf.fixed_points()[0]))
+    assert math.isnan(o["mu"]) and o["shift"] > stab.MAX_SHIFT

@@ -506,7 +506,8 @@ def leading_root(c: dict, start: complex | None = None, n_starts: int = 32, chun
     checked by the count: exactly one real root or one pair just below it. When the line is far
     above the leading root and others crowd behind it, Newton can land on one of those (or on
     none): the line is then bisected down towards the leading root (count_unstable, keeping
-    none above it) and Newton restarted, up to max_lower times; then ValueError. """
+    none above it) and Newton restarted, up to max_lower times; then NaN if the last root found
+    is a band root, else ValueError. """
     dt, (M, Q) = c["dt"], c["Phi"].shape[-2:]
     dev = c["Phi"].device
     nan = dict(mu=math.nan, omega=math.nan, s=complex(math.nan, math.nan))
@@ -531,6 +532,7 @@ def leading_root(c: dict, start: complex | None = None, n_starts: int = 32, chun
     while count_unstable(c, mu_p) > 0:
         mu_p *= 2
     th = torch.linspace(0.0, math.pi, 4 * M * Q, dtype=torch.float64)
+    last = None
     for _ in range(max_lower + 1):
         s = torch.complex(torch.full_like(th, mu_p * dt), th).to(dev)
         dist = torch.cat([(f[0] / f[1]).abs() for f in (char_det(c, s[i:i + chunk])
@@ -542,6 +544,7 @@ def leading_root(c: dict, start: complex | None = None, n_starts: int = 32, chun
             if (out := checked(lead)) is not None:
                 return out
             lo = float(lead.real) / dt
+            last = lead
         else:
             lo = mu_p - 0.1         # Newton converged nowhere: lower the line all the same
         # missed: the leading root lies between mu and the line, which is far above it (a
@@ -553,6 +556,11 @@ def leading_root(c: dict, start: complex | None = None, n_starts: int = 32, chun
                 lo = mid
             else:
                 mu_p = mid
+    # the line is now just above the top of the spectrum: if Newton still lands on a band root
+    # there, the top is the band, whose pairs can share a real part and never pass the count
+    # (E-I f5 at w_EI = 900, w_EE = 120 on a grid of Q = 2137: two at mu = -0.0506)
+    if last is not None and (shift := _grid_shift(c, last, tol)) > MAX_SHIFT:
+        return nan | dict(shift=shift)
     raise ValueError(f"leading_root: no root passed the count below mu = {mu_p:.6g} /ms")
 
 
