@@ -943,12 +943,16 @@ def bifurcation_curves(scan: list[dict], build_xy, xs: torch.Tensor, ys: torch.T
                        **kw) -> list[dict]:
     """ Every Hopf and fold curve a map's scan_cut result (cells y-major on the grid xs x ys)
     shows, as trace_curve results. Seeds are the grid edges where a fixed point followed by
-    nearest neighbour turns unstable with the count unchanged (Hopf; a real eigenvalue
-    crossing is skipped) or where the count changes (fold). Each seed is solved for on its
-    edge and traced; an edge within half a cell of a curve of its kind already traced is not
-    seeded again. A Hopf curve's points carry "n_other": the eigenvalues outside the unit
-    circle besides the critical pair, so 0 where the fixed point actually loses stability,
-    counted on `device`. kw go to trace_curve. """
+    nearest neighbour turns unstable, or changes its number of unstable eigenvalues while
+    unstable on both sides (a second pair crossing: 2 <-> 4), with the fixed-point count
+    unchanged (Hopf; a real eigenvalue crossing is skipped), or where the count changes
+    (fold). Each seed is solved for on its edge and traced; an edge within half a cell of a
+    curve of its kind already traced is not seeded again (a second pair's edge only if that
+    curve's pair is the one crossing there, _explains: two pairs' curves run close near a
+    Hopf-Hopf point). A Hopf
+    curve's points carry "n_other": the eigenvalues outside the unit circle besides the
+    critical pair, so 0 where the fixed point actually loses stability, counted on `device`.
+    kw go to trace_curve. """
     nx, ny = len(xs), len(ys)
     xs, ys = xs.double(), ys.double()
     L = torch.tensor([float(xs[-1] - xs[0]), float(ys[-1] - ys[0])], dtype=torch.float64)
@@ -969,22 +973,35 @@ def bifurcation_curves(scan: list[dict], build_xy, xs: torch.Tensor, ys: torch.T
                 continue
             for i, m in enumerate(a["m"]):
                 j = int(((b["m"] - m).norm(dim=-1)).argmin())
-                ua, ub = bool(a["n_unstable"][i] > 0), bool(b["n_unstable"][j] > 0)
-                if ua != ub:
-                    seeds.append(("hopf", k, k2, m if ua else b["m"][j]))
+                na, nb = int(a["n_unstable"][i]), int(b["n_unstable"][j])
+                if (na > 0) != (nb > 0):
+                    seeds.append(("hopf", k, k2, m if na else b["m"][j]))
+                elif na != nb:                   # a second pair, the fixed point unstable
+                    seeds.append(("hopf2", k, k2, m if na > nb else b["m"][j]))
     curves = []
     for kind, k, k2, m in seeds:
         mid = 0.5 * (xy(k) + xy(k2))
-        if any(c["kind"] == kind and _near_polyline(mid / L, c["xy"] / L, 0.5 / (nx - 1))
-               for c in curves):
-            continue
         axis = 0 if k2 == k + 1 else 1
         U = torch.cat([mid / L, m.double() / m_max])
-        if kind == "hopf":
-            lead = leading_root(char_data(build_xy(mid[None], "cpu").select(0), m.double()))
-            if _crossing_kind(lead["omega"], dt) != "hopf":
+        if kind == "fold" and any(c["kind"] == kind and _near_polyline(
+                mid / L, c["xy"] / L, 0.5 / (nx - 1)) for c in curves):
+            continue
+        near = [c for c in curves if c["kind"] == "hopf"
+                and _near_polyline(mid / L, c["xy"] / L, 0.5 / (nx - 1))]
+        if kind == "hopf" and near:
+            continue
+        if kind != "fold":
+            c0 = char_data(build_xy(mid[None], "cpu").select(0), m.double())
+            if kind == "hopf2" and any(_explains(c0, c, mid / L, L) for c in near):
                 continue
-            U = torch.cat([U, torch.tensor([lead["omega"] * dt], dtype=torch.float64)])
+            # the crossing pair: the leading one where the fixed point turns unstable; behind
+            # an unstable pair, the one nearest the unit circle
+            omega = (leading_root(c0)["omega"] if kind == "hopf"
+                     else _nearest_circle_root(c0).imag / dt)
+            kind = "hopf"
+            if _crossing_kind(omega, dt) != "hopf":
+                continue
+            U = torch.cat([U, torch.tensor([omega * dt], dtype=torch.float64)])
         U = _seed(build_xy, kind, U, axis, L, m_max)
         lo, hi = sorted((float(xy(k)[axis]), float(xy(k2)[axis])))
         if U is None or not lo <= float(U[axis] * L[axis]) <= hi:
@@ -996,6 +1013,37 @@ def bifurcation_curves(scan: list[dict], build_xy, xs: torch.Tensor, ys: torch.T
                  for p, mm in zip(cv["xy"], cv["m"])])
         curves.append(cv)
     return curves
+
+
+def _explains(c0: dict, cv: dict, p: torch.Tensor, L: torch.Tensor, mu_tol: float = 0.02) -> bool:
+    """ Whether the traced Hopf curve cv accounts for a change in the unstable count at the
+    scaled point p: Newton from cv's pair at its nearest point (char_data c0 at p) lands on a
+    root within mu_tol /ms of the unit circle. Half a cell off the curve that pair's mu is
+    already ~0.003-0.007 /ms (E-I f5.w_EI.w_EE, 41 cells), so not tighter: at 2e-3 every
+    edge of a curve was traced again (35 curves for 3). """
+    i = int((cv["xy"] / L - p).norm(dim=-1).argmin())
+    s0 = torch.tensor([1j * float(cv["omega_dt"][i])], dtype=torch.complex128,
+                      device=c0["Phi"].device)
+    s, ok = char_roots(c0, s0)
+    return bool(ok[0]) and abs(float(s[0].real)) < mu_tol * c0["dt"]
+
+
+def _nearest_circle_root(c: dict, n_starts: int = 32, chunk: int = 1024,
+                         tol: float = 1e-12) -> complex:
+    """ The root of ONE system nearest the unit circle (|mu| least), s = (mu + i omega) dt with
+    omega >= 0: Newton from the n_starts points of a fine grid on the circle where |f/f'| is
+    smallest, as leading_root does from its line. """
+    M, Q = c["Phi"].shape[-2:]
+    th = torch.linspace(0.0, math.pi, 4 * M * Q, dtype=torch.float64)
+    s = torch.complex(torch.zeros_like(th), th).to(c["Phi"].device)
+    dist = torch.cat([(f[0] / f[1]).abs() for f in (char_det(c, s[i:i + chunk])
+                                                    for i in range(0, len(s), chunk))])
+    s, ok = char_roots(c, s[dist.argsort()[:n_starts]], tol=tol)
+    s = s[ok]
+    if not len(s):
+        raise ValueError("_nearest_circle_root: Newton converged from no start")
+    z = s[s.real.abs().argmin()]
+    return complex(float(z.real), abs(float(z.imag)))
 
 
 def _near_polyline(p: torch.Tensor, P: torch.Tensor, r: float) -> bool:

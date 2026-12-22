@@ -111,8 +111,9 @@ def resolve(p: argparse.ArgumentParser, a: argparse.Namespace, defaults: dict
 
 
 def settings(s: SimpleNamespace) -> dict:
-    """ What the results depend on: every setting but RUNTIME. """
-    return {k: v for k, v in vars(s).items() if k not in RUNTIME}
+    """ What the results depend on: every setting but RUNTIME, and but those at None -- an
+    optional step a script adds left off, so adding one does not rename its caches. """
+    return {k: v for k, v in vars(s).items() if k not in RUNTIME and v is not None}
 
 
 def tag(s: SimpleNamespace) -> str:
@@ -127,7 +128,7 @@ def tag(s: SimpleNamespace) -> str:
 
 
 # settings that name a figure folder when they differ from the script's default
-FIG_KEYS = ("hazard", "dt", "tol", "t_equi", "t_meas")
+FIG_KEYS = ("hazard", "dt", "tol", "t_equi", "t_meas", "t_lyap")
 
 
 def fig_sub(s: SimpleNamespace, defaults: dict) -> str:

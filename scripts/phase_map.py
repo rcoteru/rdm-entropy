@@ -28,6 +28,7 @@ from matplotlib.colors import BoundaryNorm, ListedColormap, LogNorm, SymLogNorm
 from matplotlib.patches import Rectangle
 
 import rdme.analysis as an
+import rdme.chaos as ch
 import rdme.equations as eq
 import rdme.stability as stab
 from rdme.runs import chunks, cli, io
@@ -36,7 +37,7 @@ from rdme.setups import SYSTEMS as SETUPS
 # ── Defaults ──────────────────────────────────────────────────────────────────
 
 def _axes(S, m: str) -> tuple:
-    return tuple((S.axes[k].lo, S.axes[k].hi) for k in S.maps[m].axes)
+    return tuple((a.lo, a.hi) for a in S.map_axes(m))
 
 
 # The systems, their points, sweeps and maps are rdme.setups. A map moves two coordinates
@@ -54,6 +55,8 @@ DEFAULTS = dict(
                                 # (2026-12-11); next to the Hopf cells relax slower
                                 # still (stability.resolve_settling)
     t_meas=2000.0,              # ms; sigma is averaged over whole cycles
+    t_lyap=None,                # ms of the largest Lyapunov exponent after the measurement
+                                # (chaos.largest_lyapunov; doubles the batch); None: none
     # the map's axis ranges in rdme.setups: no option, but in the settings, so editing them
     # there names another cache file
     axes=lambda s: _axes(SETUPS[s["system"]], s["map"]),
@@ -65,8 +68,16 @@ SIG_CAP = 1e5       # nats / s, top of the sigma colour scale; the largest cells
 show    = False     # open the figures at the end; they are saved either way
 
 
+LYAP_RENORM = 10.0  # ms between renormalisations of the twin's separation
+LAM_CHAOS = 1e-3    # 1/ms: chaotic where both halves of the exponent's average exceed it. The
+                    # cycles beside the E-I Hopf-Hopf point stay below in each half (up to
+                    # 0.97 /s), the weakest chaotic cell there is above (1.4, 2.4 /s; 2026-12-22)
+
+
 def options(p):
     p.add_argument("--n-grid", type=int, default=DEFAULTS["n_grid"], help="cells per axis")
+    p.add_argument("--t-lyap", type=float, default=DEFAULTS["t_lyap"],
+                   help="ms of Lyapunov exponent after the measurement (default: none)")
 
 
 # ── The map ───────────────────────────────────────────────────────────────────
@@ -76,7 +87,7 @@ def plane(s) -> SimpleNamespace:
     setup = SETUPS[s.system]
     mp = setup.maps[s.map]
     xk, yk = mp.axes
-    xa, ya = setup.axes[xk], setup.axes[yk]
+    xa, ya = setup.map_axes(s.map)
     on = setup.on_slice(mp.at, (xk, yk), mp.chart)
     return SimpleNamespace(
         setup=setup, mp=mp, xk=xk, yk=yk, xa=xa, ya=ya,
@@ -118,6 +129,16 @@ def compute(s, idx: range) -> dict:
     r, sg = an.per_second(tr, s.dt)                                     # (B, T, P)
     out = an.cycle_summary(r, sg, s.dt)
     out["attractor"] = stab.classify_attractor(r[..., :len(setup.pops)])
+    x = r[..., 0]                                     # r_E (Hz): its peaks, for the classes
+    if s.t_lyap:
+        o = ch.largest_lyapunov(mf, T=eq.n_steps(s.t_lyap, s.dt, name="t_lyap"),
+                                renorm=eq.n_steps(LYAP_RENORM, s.dt, name="renorm"),
+                                record=True)
+        out["lam"], out["lam_halves"] = o["lam"], o["halves"].T              # (B,), (B, 2)
+        x = o["m"][..., 0] / s.dt * 1e3               # the longer record, when there is one
+    # the r_E peak heights per cell (a list of (n,) tensors): a cycle repeats a few, a torus
+    # fills an interval -- kept so the classes can be settled without running again
+    out["peaks"] = [torch.cat([h0, h1[-1:]]).float() for h0, h1 in map(ch.peak_return_map, x)]
     out["scan"] = stab.scan_cut(build(s), cells.tolist(), device=s.device)
     print(f"  cells {int(cells[0])}..{int(cells[-1])}: Q = {mf.Q}", flush=True)
     return out
@@ -133,8 +154,8 @@ def post(s, data: dict) -> dict:
 
 # ── Analysis & Plot ───────────────────────────────────────────────────────────
 
-CLASSES = list(stab.ATTRACTORS)
-CLASS_COLORS = {"async": "0.8", "cycle": "#6fbf73", "settling": "#f2c94c"}
+CLASSES = list(stab.ATTRACTORS) + ["chaotic"]
+CLASS_COLORS = {"async": "0.8", "cycle": "#6fbf73", "settling": "#f2c94c", "chaotic": "#8e44ad"}
 
 
 def plot(s, d: dict) -> None:
@@ -150,9 +171,12 @@ def plot(s, d: dict) -> None:
     stable = img(has_stable.double())
     n_fp = img(torch.tensor([len(x["m"]) for x in scan], dtype=torch.float64))
     classes = stab.resolve_settling(d["attractor"], has_stable, d["amp_ratio"])
+    chaotic = ((d["lam_halves"] > LAM_CHAOS).all(-1) if "lam" in d
+               else torch.zeros(len(classes), dtype=torch.bool))
+    classes = ["chaotic" if c else a for a, c in zip(classes, chaotic.tolist())]
     dx, dy = xs[1] - xs[0], ys[1] - ys[0]
-    transient = [(xs[k % len(xs)], ys[k // len(xs)])
-                 for k, a in enumerate(d["attractor"]) if a == "settling"]
+    transient = [(xs[k % len(xs)], ys[k // len(xs)]) for k, a in enumerate(d["attractor"])
+                 if a == "settling" and not chaotic[k]]
 
     P = -1                                     # the aggregate (the only column for E1)
     panels = [
@@ -168,7 +192,15 @@ def plot(s, d: dict) -> None:
          "attractor", BoundaryNorm(np.arange(len(CLASSES) + 1) - 0.5, len(CLASSES)),
          ListedColormap([CLASS_COLORS[k] for k in CLASSES])),
     ]
-    fig, axs = plt.subplots(2, 2, figsize=(12, 10), sharex=True, sharey=True)
+    if "lam" in d:
+        lam = d["lam"] * 1e3                                                  # 1/s
+        top = max(1.0, float(lam.abs().max()))
+        panels.append((img(lam), f"λ_max (1/s), over {s.t_lyap:g} ms",
+                       SymLogNorm(linthresh=1.0, vmin=-top, vmax=top), "RdBu_r"))
+    ncol = 3 if len(panels) > 4 else 2
+    fig, axs = plt.subplots(2, ncol, figsize=(6 * ncol, 10), sharex=True, sharey=True)
+    for ax in axs.flat[len(panels):]:
+        ax.set_visible(False)
     fig.suptitle(f"{s.system}: mean field through {g.mp.at}  ·  {s.hazard}, dt = {s.dt:g} ms, "
                  f"{s.ic} start, T_equi {s.t_equi:g} + T_meas {s.t_meas:g} ms, averages over "
                  f"whole cycles of r_E\n"

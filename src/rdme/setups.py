@@ -24,7 +24,7 @@ Only the model lives here; dt, the hazard, run lengths and tolerances are the sc
 
 import math
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import torch
 
@@ -75,10 +75,12 @@ class Map:
     at: str
     axes: tuple[str, str]     # (x, y), over the System's Axis ranges
     chart: Chart | None = None
+    ranges: tuple[tuple[float, float], tuple[float, float]] | None = None  # in place of those
+    label: str = ""           # names a map with its own ranges apart from the full one
 
     @property
     def name(self) -> str:
-        return ".".join((self.at,) + self.axes)
+        return ".".join((self.at,) + self.axes + ((self.label,) if self.label else ()))
 
 
 @dataclass(frozen=True)
@@ -103,6 +105,7 @@ class System:
             free = (c.axis,) if isinstance(c, Sweep) else c.axes
             assert c.at in self.anchors, f"{c.name}: no anchor {c.at!r}"
             assert all(k in self.axes and "." not in k for k in free), f"{c.name}: axes {free}"
+            assert isinstance(c, Sweep) or "." not in c.label, f"{c.name}: no dot in a label"
             assert c.chart is None or set(free) <= set(c.chart.coords), \
                 f"{c.name}: {free} not coordinates of its chart"
         for s in self.sweeps.values():
@@ -148,6 +151,15 @@ class System:
                 out[name] = c
         return out
 
+    def map_axes(self, name: str) -> tuple[Axis, Axis]:
+        """ The x and y Axis of map `name`: the System's, with the map's own ranges if it has
+        them. """
+        c = self.maps[name]
+        ax = [self.axes[k] for k in c.axes]
+        if c.ranges is not None:
+            ax = [replace(a, lo=lo, hi=hi) for a, (lo, hi) in zip(ax, c.ranges)]
+        return ax[0], ax[1]
+
     def cut_points(self, name: str, n_grid: int | None = None) -> torch.Tensor:
         """ The points of sweep or map `name`, as cut_batch takes them: the sweep's values, or
         the n_grid**2 flat cell indices of the map. """
@@ -166,7 +178,7 @@ class System:
             free = {c.axis: points}
         else:
             c = self.maps[name]
-            xs, ys = (torch.linspace(self.axes[k].lo, self.axes[k].hi, n_grid) for k in c.axes)
+            xs, ys = (torch.linspace(a.lo, a.hi, n_grid) for a in self.map_axes(name))
             Y, X = torch.meshgrid(ys, xs, indexing="ij")
             i = torch.as_tensor(points).long().cpu()
             return self.plane_batch(name, torch.stack([X.flatten()[i], Y.flatten()[i]], -1), **kw)
@@ -533,6 +545,13 @@ EI = System(
                    w_IE=-1200.0,   # I→E
                    w_II=-1200.0,   # I→I
                    E_exc=24.0, E_inh=24.0),
+        # the Hopf-Hopf point of f5.w_EI.w_EE (dt = 0.1, 2026-12-22): one Hopf curve crossing
+        # itself, pairs at 24.875 and 19.935 Hz (ratio 0.801), w_EE to +-0.5 by crossings on
+        # rows 5 apart. Up-right of it, between its two branches, both pairs are unstable and
+        # the attractor is chaotic: largest Lyapunov exponent +4.5 to +6.4 /s at dt = 0.1 and
+        # 0.05 around (1500, 1350)
+        "f5hh": dict(w_EE=1264.7, w_EI=1311.6, w_IE=-1200.0, w_II=-1200.0,
+                     E_exc=24.0, E_inh=24.0),
     },
     axes={"w_EI": Axis("w(E→I) (mV ms)", 0.0, 1920.0),
           "w_EE": Axis("w(E→E) (mV ms)", 0.0, 1920.0)},
@@ -553,6 +572,8 @@ EI = System(
     ),
     maps=by_name(
         Map("f5", ("w_EI", "w_EE")),
+        # the chaotic wedge up-right of the Hopf-Hopf point f5hh
+        Map("f5", ("w_EI", "w_EE"), ranges=((1230.0, 1560.0), (1180.0, 1480.0)), label="hh"),
     ),
 )
 
