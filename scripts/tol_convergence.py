@@ -43,6 +43,9 @@ DEFAULTS = dict(
 )
 KEYS = ("m", "sigma", "m_tot", "sigma_tot")
 OBS = {"sigma": "σ", "r_mean": "mean r", "r_max": "max r", "period": "period"}
+ZERO  = 1e-6    # sigma below this many nats per spike (sigma / r_mean) at the finest tol is
+                # zero, as in dt_convergence: then sigma / r_mean itself is drawn
+FLOOR = 1e-16   # differences of exactly zero are drawn here, at rounding level
 show = False   # open the figures at the end; they are saved either way
 
 
@@ -103,25 +106,35 @@ def plot(s, data: dict) -> None:
                 if k == "period" and j:
                     continue
                 v = torch.tensor([m[k][j] for m in M], dtype=torch.float64)
-                rel = (v - v[-1]).abs() / v[-1].abs()
+                if v.isnan().all():                             # no period: a fixed point
+                    continue
+                r = torch.tensor([m["r_mean"][j] for m in M], dtype=torch.float64)
+                zero = k == "sigma" and abs(float(v[-1])) <= ZERO * float(r[-1])
+                # against the finest tol; where sigma's limit is zero, sigma per spike itself
+                err = v.abs() / r if zero else (v - v[-1]).abs() / v[-1].abs()
                 out(f"  {p:<4} {lab:<7} " + "  ".join(f"{x:.6g}" for x in v.tolist())
-                    + "   rel diff to the finest " + " ".join(f"{x:.1e}" for x in rel[:-1].tolist()))
+                    + ("   per spike (limit 0) " if zero else "   rel diff to the finest ")
+                    + " ".join(f"{x:.1e}" for x in (err if zero else err[:-1]).tolist()))
                 if p == pops[-1] or (k == "period" and j == 0):
-                    ok = rel[:-1] > 0
-                    ax.plot(tols[:-1][ok], rel[:-1][ok], "o-" if k == "sigma" else "s--",
-                            label=f"{lab}" + (f" ({p})" if k != "period" else ""))
+                    n = len(err) if zero else len(err) - 1
+                    ax.plot(tols[:n], err[:n].clamp(min=FLOOR), "o-" if k == "sigma" else "s--",
+                            label=("σ / r̄ (nats / spike; limit 0)" if zero else lab)
+                            + (f" ({p})" if k != "period" and len(pops) > 1 else ""))
         ax.set_xscale("log")
         ax.set_yscale("log")
         ax.invert_xaxis()
         ax.axvline(1e-2, color="0.7", lw=0.6, zorder=0)
+        ax.axhspan(FLOOR / 2, 1e-13, color="0.92", zorder=0)
+        ax.set_ylim(bottom=FLOOR / 2)
         ax.set_title(name, fontsize=9)
+        ax.legend(fontsize=6, loc="upper right")
         ax.set_xlabel("tol")
         ax.grid(alpha=0.3)
     axs[0, 0].set_ylabel(f"relative difference to tol = {s.tols[-1]:g}")
-    axs[0, 0].legend(fontsize=7)
     fig.suptitle(f"{s.system} mean field: truncation convergence, each point alone  ·  "
                  f"{s.hazard}, dt = {s.dt:g} ms, {s.ic} start, T_equi {s.t_equi:g} + T_meas "
-                 f"{s.t_meas:g} ms, whole cycles  ·  grey: the maps' tol", fontsize=9)
+                 f"{s.t_meas:g} ms, whole cycles  ·  grey line: the maps' tol; shaded: rounding "
+                 f"level (exact agreement drawn at {FLOOR:g})", fontsize=9)
     fig.tight_layout()
     io.save_figs({"tol_convergence": fig}, __file__, s.system, dpi=120)
     (io.fig_dir(__file__, s.system) / "tables.txt").write_text(
