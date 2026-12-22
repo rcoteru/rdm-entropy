@@ -3,8 +3,9 @@ units, a function that computes one unit and its plot, and calls main():
 
   list    the names the script can select in rdme.setups
   run     this task's share of the units, one part file each; merges once every part exists
-  merge   assembles the parts into the cache file and runs the script's post, if any; rerun it
-          after changing post, since run and plot leave an existing cache file as it is
+  merge   assembles the parts into the cache file, deletes them, and runs the script's post, if
+          any; rerun it after changing post (it then reruns post on the cache file), since run
+          and plot leave an existing cache file as it is
   plot    loads the cache file (merging first if every part exists) and plots
 
 The settings are the script's defaults updated by the options; they pick the cache file (by
@@ -94,7 +95,7 @@ def resolve(p: argparse.ArgumentParser, a: argparse.Namespace, defaults: dict
     settings when its option was not given. Selections are checked against rdme.setups. """
     s = dict(defaults) | {k: v for k, v in vars(a).items() if k not in ("cmd", "overwrite")}
     for k, v in defaults.items():
-        if callable(v) and s[k] is None:
+        if callable(v) and (s[k] is None or s[k] is v):     # no option given, or none exists
             s[k] = v(s)
     if not 0 <= s["task"] < s["ntasks"]:
         p.error(f"task {s['task']} is not in 0..{s['ntasks'] - 1} (array indices run 0..n-1)")
@@ -114,11 +115,33 @@ def settings(s: SimpleNamespace) -> dict:
     return {k: v for k, v in vars(s).items() if k not in RUNTIME}
 
 
+def tag(s: SimpleNamespace) -> str:
+    """ The readable part of a run's names: <system>[-<map or sweep>][-<ic>], the start left
+    out when silent and its colon dropped (from:400 -> from400). """
+    t = "-".join(getattr(s, k) for k in ("system", "map", "sweep") if hasattr(s, k))
+    ic = getattr(s, "ic", "silent")
+    return t + ("" if ic == "silent" else f"-{ic.replace(':', '')}")
+
+
+# settings that name a figure folder when they differ from the script's default
+FIG_KEYS = ("hazard", "dt", "tol", "t_equi", "t_meas")
+
+
+def fig_sub(s: SimpleNamespace, defaults: dict) -> str:
+    """ A run's figure folder: its tag, then each of FIG_KEYS that differs from the default,
+    e.g. E1-f3fast.J-fp-dt0.05, so runs with other settings do not share a folder. """
+    extra = ""
+    for k in FIG_KEYS:
+        if k in defaults and getattr(s, k) != defaults[k]:
+            v = getattr(s, k)
+            extra += f"-{v}" if isinstance(v, str) else f"-{k.replace('_', '')}{v:g}"
+    return tag(s) + extra
+
+
 def cache_file(file: str | Path, s: SimpleNamespace) -> Path:
-    """ <cache root>/<script>_<system>[-<map or sweep>]_<hash of the settings>.pt, the
-    cache root being RDME_CACHE or the repository's cache/. """
-    tag = "-".join(getattr(s, k) for k in ("system", "map", "sweep") if hasattr(s, k))
-    return io.cache_path(Path(file).stem, settings(s), tag=tag,
+    """ <cache root>/<script>_<tag>_<hash of the settings>.pt, the cache root being
+    RDME_CACHE or the repository's cache/. """
+    return io.cache_path(Path(file).stem, settings(s), tag=tag(s),
                           root=chunks.cache_root(Path(file).resolve().parents[1] / "cache"))
 
 

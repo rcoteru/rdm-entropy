@@ -68,13 +68,15 @@ def test_merge_order_and_settings(tmp_path):
     out, units, path = setup(tmp_path)
     for u in reversed(units):                # written out of order
         chunks.run([u], compute([]), path, settings=SETTINGS)
+    assert torch.load(path(units[2]))["settings"] == SETTINGS   # in every part
     chunks.merge(units, path, out)
     d = torch.load(out)
     assert d["settings"] == SETTINGS
     assert torch.equal(d["data"]["x"], torch.arange(N, dtype=torch.float64))
     assert torch.equal(d["data"]["sq"], torch.arange(N, dtype=torch.float64) ** 2)
     assert d["data"]["names"] == [f"c{k}" for k in range(N)]
-    assert torch.load(path(units[2]))["settings"] == SETTINGS   # and in every part
+    assert not any(path(u).exists() for u in units)
+    assert not path(units[0]).parent.exists()  # the parts and their folder are gone
     chunks.merge(units, path, out)           # idempotent
     assert torch.equal(torch.load(out)["data"]["x"], d["data"]["x"])
     assert not list(tmp_path.glob("*.tmp"))
@@ -87,6 +89,15 @@ def test_merge_post_sees_every_unit(tmp_path):
     m = torch.load(out, weights_only=False)
     assert m["data"]["total"] == [float(sum(range(N)))]
     assert m["settings"] == SETTINGS
+
+
+def test_merge_reruns_post_on_the_merged_file(tmp_path):
+    out, units, path = setup(tmp_path)
+    chunks.run(units, compute([]), path, settings=SETTINGS)
+    chunks.merge(units, path, out)
+    chunks.merge(units, path, out, post=lambda d: d | {"total": [float(d["x"].sum())]})
+    m = torch.load(out, weights_only=False)
+    assert m["data"]["total"] == [float(sum(range(N)))] and m["settings"] == SETTINGS
 
 
 def test_parts_with_other_settings(tmp_path):

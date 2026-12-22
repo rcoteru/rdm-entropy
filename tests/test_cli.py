@@ -1,6 +1,8 @@
 """ rdme.runs.cli with a stand-in script: the subcommands, the task split, selection by name, and
 the settings that name and fill the cache file. """
 
+from types import SimpleNamespace
+
 import pytest
 import torch
 
@@ -114,9 +116,10 @@ def test_resume_and_merge(script):
     log.clear()
     main("run")                                     # the resume does only the rest
     assert log == chunks.tiles(N, 3)[1::2]
-    (out,) = cache.glob("*.pt")
-    out.unlink()
-    main("plot")                                    # merges the parts first
+    (out,) = cache.glob("*.pt")                     # merged, and the parts deleted
+    assert not list(cache.rglob("*-cells*.pt"))
+    main("merge")                                   # again: reruns post on the cache file
+    main("plot")
     assert out.exists() and plotted
 
 
@@ -136,3 +139,11 @@ def test_list(script, capsys):
     main("list")
     out = capsys.readouterr().out
     assert "E1 preset:" in out and "f3det.J.cycle" in out and "f5.w_EI.onset" in out
+
+
+def test_tag_and_figure_folder():
+    s = SimpleNamespace(system="E1", sweep="f3fast.J", ic="from:400", dt=0.05, t_equi=2000.0)
+    assert cli.tag(s) == "E1-f3fast.J-from400"
+    assert cli.fig_sub(s, {"dt": 0.1, "t_equi": 2000.0}) == "E1-f3fast.J-from400-dt0.05"
+    assert cli.tag(SimpleNamespace(system="E1", map="f3osc.tau_s.tau_m", ic="silent")) \
+        == "E1-f3osc.tau_s.tau_m"

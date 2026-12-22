@@ -35,6 +35,10 @@ from rdme.setups import SYSTEMS as SETUPS
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
 
+def _axes(S, m: str) -> tuple:
+    return tuple((S.axes[k].lo, S.axes[k].hi) for k in S.maps[m].axes)
+
+
 # The systems, their points, sweeps and maps are rdme.setups. A map moves two coordinates
 # (x, y) through an anchor, everything else fixed there, over the axes' ranges in
 # rdme.setups; every point in its plane is marked and every sweep lying in it drawn.
@@ -50,6 +54,9 @@ DEFAULTS = dict(
                                 # (2026-12-11); next to the Hopf cells relax slower
                                 # still (stability.resolve_settling)
     t_meas=2000.0,              # ms; sigma is averaged over whole cycles
+    # the map's axis ranges in rdme.setups: no option, but in the settings, so editing them
+    # there names another cache file
+    axes=lambda s: _axes(SETUPS[s["system"]], s["map"]),
     tile=512,                   # cells per unit: bounds the host memory of the traces
     device="cuda" if torch.cuda.is_available() else "cpu",
 )
@@ -213,7 +220,7 @@ def plot(s, d: dict) -> None:
         ax.set_ylabel(g.ya.label)
     fig.tight_layout()
 
-    io.save_figs({"phase_map": fig}, __file__, f"{s.system}-{s.map}")
+    io.save_figs({"phase_map": fig}, __file__, cli.fig_sub(s, DEFAULTS))
     if show:
         plt.show()
 

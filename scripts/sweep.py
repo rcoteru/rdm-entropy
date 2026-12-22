@@ -39,6 +39,10 @@ from rdme.setups import SYSTEMS as SETUPS
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
 
+def _cut(c) -> tuple:
+    return (c.lo, c.hi, c.n)
+
+
 # The systems, their points and their sweeps are rdme.setups. A sweep moves one coordinate
 # through an anchor, everything else fixed there; every point on its line is marked.
 DEFAULTS = dict(
@@ -53,6 +57,9 @@ DEFAULTS = dict(
                                 # still (stability.resolve_settling)
     t_meas=2000.0,              # ms; sigma is averaged over whole cycles
     t_show=200.0,               # ms of r_E kept per value, for the image
+    # the sweep's range and count in rdme.setups: no option, but in the settings, so editing
+    # them there names another cache file
+    cut=lambda s: _cut(SETUPS[s["system"]].sweeps[s["sweep"]]),
     tile=512,                   # values per unit; a batch shares one age grid, so a tile
                                 # smaller than the sweep changes the numbers slightly
     device="cuda" if torch.cuda.is_available() else "cpu",
@@ -77,7 +84,7 @@ def options(p):
 
 def figs_sub(s) -> str:
     """ The figure folder: the silent start's keeps the plain name. """
-    return f"{s.system}-{s.sweep}" + ("" if s.ic == "silent" else f"-{s.ic.replace(':', '')}")
+    return cli.fig_sub(s, DEFAULTS)
 
 
 # ── The cut ───────────────────────────────────────────────────────────────────
