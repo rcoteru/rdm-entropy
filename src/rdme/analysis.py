@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import warnings
 from collections.abc import Sequence
+from itertools import pairwise
 
+import numpy as np
 import torch
 
 # Cycle windows
@@ -42,6 +44,52 @@ def _up_crossings(x: torch.Tensor) -> torch.Tensor:
     """ Indices of the upward crossings of the mean of `x`, the cycle boundaries. """
     y = x - x.mean()
     return ((y[:-1] <= 0) & (y[1:] > 0)).nonzero().flatten()
+
+
+def cycle_peaks(x: torch.Tensor, s: torch.Tensor | None = None, dt: float = 1.0
+                ) -> dict[str, torch.Tensor]:
+    """ One peak per cycle of `x` (T,), the cycles as cycle_window delimits them (from one
+    upward crossing of the mean to the next): "peak", its maximum, refined by the parabola
+    through the top sample and its neighbours -- a burst a few steps wide is otherwise sampled
+    at a phase that drifts from cycle to cycle, and its sampled heights jitter by a fraction of
+    a percent -- and "dur" (ms). With `s` (T,), a rate (per s, e.g. sigma in nats / neuron /
+    s), also "ent", its integral over each cycle. Shoulders inside a cycle are not peaks of
+    their own. Empty with fewer than two crossings. """
+    up = _up_crossings(x).numpy()
+    if len(up) < 2:
+        empty = torch.zeros(0, dtype=torch.float64)
+        return dict(peak=empty, dur=empty) | ({} if s is None else dict(ent=empty))
+    y = x.double().numpy()
+    i = np.array([a + int(y[a:b].argmax()) for a, b in pairwise(up)])
+    y0, y1, y2 = y[np.maximum(i - 1, 0)], y[i], y[np.minimum(i + 1, len(y) - 1)]
+    c = y0 - 2 * y1 + y2
+    peak = np.where(c < 0, y1 - (y2 - y0) ** 2 / (8 * np.where(c < 0, c, -1.0)), y1)
+    out = dict(peak=peak, dur=np.diff(up) * dt)
+    if s is not None:
+        cs = np.concatenate([[0.0], np.cumsum(s.double().numpy())]) * dt / 1e3
+        out["ent"] = cs[up[1:]] - cs[up[:-1]]
+    return {k: torch.from_numpy(np.asarray(v, dtype=np.float64)) for k, v in out.items()}
+
+
+def cycle_table(r: torch.Tensor, s: torch.Tensor, dt: float) -> dict[str, list[torch.Tensor]]:
+    """ cycle_peaks per system of a batch, r[b, :, 0] setting the cycles and s[b, :, -1] (the
+    aggregate) integrated over them, r and s as per_second gives them: "cyc_peak" (Hz),
+    "cyc_ent" (nats / neuron), "cyc_dur" (ms), lists over the batch of (n,) float32. """
+    rows = [cycle_peaks(x, y, dt) for x, y in zip(r[..., 0].cpu(), s[..., -1].cpu())]
+    return {f"cyc_{k}": [c[k].float() for c in rows] for k in ("peak", "ent", "dur")}
+
+
+def entropy_share(ent: list[torch.Tensor], top: float = 0.1, min_cycles: int = 10
+                  ) -> torch.Tensor:
+    """ Per system, the share of its entropy carried by its top `top` fraction of cycles (as
+    cycle_table gives "cyc_ent"): `top` where every cycle carries the same, towards 1 where a
+    few carry it all. nan with fewer than min_cycles cycles or no net entropy. """
+    out = torch.full((len(ent),), float("nan"), dtype=torch.float64)
+    for b, e in enumerate(ent):
+        e = e.double().sort(descending=True).values
+        if len(e) >= min_cycles and float(e.sum()) > 0:
+            out[b] = e[:max(1, round(top * len(e)))].sum() / e.sum()
+    return out
 
 
 def cycle_amplitude_ratio(x: torch.Tensor) -> float:

@@ -552,6 +552,12 @@ EI = System(
         # 0.05 around (1500, 1350)
         "f5hh": dict(w_EE=1264.7, w_EI=1311.6, w_IE=-1200.0, w_II=-1200.0,
                      E_exc=24.0, E_inh=24.0),
+        # inside that wedge, mid-way along the strongest chaotic stretch of w_EI at
+        # w_EE = 1340 (1490-1504, lambda 5-6 /s; sweep f5chaos.w_EI at dt = 0.1, 2026-12-22):
+        # P1 to 1443, then tori, chaos and periodic windows, P2 from 1527.5; windows of 7 (with
+        # its doubling, 14) at 1487-1489.5 and of 8 (16) at 1504.5-1505
+        "f5chaos": dict(w_EE=1340.0, w_EI=1497.0, w_IE=-1200.0, w_II=-1200.0,
+                        E_exc=24.0, E_inh=24.0),
     },
     axes={"w_EI": Axis("w(E→I) (mV ms)", 0.0, 1920.0),
           "w_EE": Axis("w(E→E) (mV ms)", 0.0, 1920.0)},
@@ -569,11 +575,15 @@ EI = System(
               marks={"async": 960.0,     # 1.051 J_H: Fig. 5 itself, stable (mu = -0.0211 /ms)
                      "onset": 900.0,     # 0.985 J_H: small cycle, r_E max ~56 Hz
                      "cycle": 850.0}),   # 0.930 J_H: cycle, r_E max ~123 Hz
+        # w(E→I) at w(E→E) = 1340, across the chaotic wedge: P1, tori, chaos, P2 (f5chaos)
+        Sweep("f5chaos", "w_EI", 1400.0, 1560.0, 321),
     ),
     maps=by_name(
         Map("f5", ("w_EI", "w_EE")),
         # the chaotic wedge up-right of the Hopf-Hopf point f5hh
         Map("f5", ("w_EI", "w_EE"), ranges=((1230.0, 1560.0), (1180.0, 1480.0)), label="hh"),
+        # the wedge itself, tori and chaos, from the hh map (dt = 0.1, 2026-12-22)
+        Map("f5", ("w_EI", "w_EE"), ranges=((1330.0, 1560.0), (1250.0, 1420.0)), label="wedge"),
     ),
 )
 

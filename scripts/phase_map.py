@@ -11,8 +11,10 @@ bifurcation_curves), exact rather than to a cell. The 1-D cuts of sweep.py are d
 on the maps.
 
 Cells next to the Hopf line relax too slowly to reach their attractor within the run (their
-growth rate goes to zero there): they are classed by stability.resolve_settling, and hatched on
-the sigma and rate panels, whose numbers there are averages over a transient.
+growth rate goes to zero there): they are classed by stability.attractor_class from the fixed
+points, and hatched on the sigma and rate panels, whose numbers there are averages over a
+transient. The classes are the paper's (stability.CLASSES): async, cycle, torus, chaotic;
+"aperiodic" where torus and chaos cannot be told apart, without --t-lyap.
 
     uv run scripts/phase_map.py run --map f3det.E.J --n-grid 41
     uv run scripts/phase_map.py plot --map f3det.E.J --n-grid 41
@@ -24,7 +26,7 @@ from types import SimpleNamespace
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
-from matplotlib.colors import BoundaryNorm, ListedColormap, LogNorm, SymLogNorm
+from matplotlib.colors import BoundaryNorm, ListedColormap, LogNorm, Normalize, SymLogNorm
 from matplotlib.patches import Rectangle
 
 import rdme.analysis as an
@@ -66,12 +68,6 @@ DEFAULTS = dict(
 SIG_CAP = 1e5       # nats / s, top of the sigma colour scale; the largest cells reach
                     # 64 (E1 f3det.E.J), 5.4e4 (E1 f3.beta.J), 1.5e3 (EI) at dt = 0.1
 show    = False     # open the figures at the end; they are saved either way
-
-
-LYAP_RENORM = 10.0  # ms between renormalisations of the twin's separation
-LAM_CHAOS = 1e-3    # 1/ms: chaotic where both halves of the exponent's average exceed it. The
-                    # cycles beside the E-I Hopf-Hopf point stay below in each half (up to
-                    # 0.97 /s), the weakest chaotic cell there is above (1.4, 2.4 /s; 2026-12-22)
 
 
 def options(p):
@@ -128,17 +124,11 @@ def compute(s, idx: range) -> dict:
     tr = mf.entropy_trajectory(T=eq.n_steps(s.t_meas, s.dt, name="t_meas"), pb=False)
     r, sg = an.per_second(tr, s.dt)                                     # (B, T, P)
     out = an.cycle_summary(r, sg, s.dt)
+    out |= an.cycle_table(r, sg, s.dt)        # every cycle's r_E peak and entropy, over t_meas
     out["attractor"] = stab.classify_attractor(r[..., :len(setup.pops)])
-    x = r[..., 0]                                     # r_E (Hz): its peaks, for the classes
-    if s.t_lyap:
-        o = ch.largest_lyapunov(mf, T=eq.n_steps(s.t_lyap, s.dt, name="t_lyap"),
-                                renorm=eq.n_steps(LYAP_RENORM, s.dt, name="renorm"),
-                                record=True)
-        out["lam"], out["lam_halves"] = o["lam"], o["halves"].T              # (B,), (B, 2)
-        x = o["m"][..., 0] / s.dt * 1e3               # the longer record, when there is one
-    # the r_E peak heights per cell (a list of (n,) tensors): a cycle repeats a few, a torus
-    # fills an interval -- kept so the classes can be settled without running again
-    out["peaks"] = [torch.cat([h0, h1[-1:]]).float() for h0, h1 in map(ch.peak_return_map, x)]
+    # the r_E peak heights per cell (a list of (n,) tensors), for the classes: over the
+    # Lyapunov run when there is one, the longer record
+    out |= ch.summary(mf, s.t_lyap, s.dt) if s.t_lyap else {"peaks": ch.peaks(r[..., 0])}
     out["scan"] = stab.scan_cut(build(s), cells.tolist(), device=s.device)
     print(f"  cells {int(cells[0])}..{int(cells[-1])}: Q = {mf.Q}", flush=True)
     return out
@@ -154,8 +144,8 @@ def post(s, data: dict) -> dict:
 
 # ── Analysis & Plot ───────────────────────────────────────────────────────────
 
-CLASSES = list(stab.ATTRACTORS) + ["chaotic"]
-CLASS_COLORS = {"async": "0.8", "cycle": "#6fbf73", "settling": "#f2c94c", "chaotic": "#8e44ad"}
+CLASS_COLORS = {"async": "0.8", "cycle": "#6fbf73", "torus": "#f2c94c", "aperiodic": "#e67e22",
+                "chaotic": "#8e44ad"}
 
 
 def plot(s, d: dict) -> None:
@@ -170,18 +160,19 @@ def plot(s, d: dict) -> None:
     has_stable = torch.tensor([bool((x["n_unstable"] == 0).any()) for x in scan])
     stable = img(has_stable.double())
     n_fp = img(torch.tensor([len(x["m"]) for x in scan], dtype=torch.float64))
-    classes = stab.resolve_settling(d["attractor"], has_stable, d["amp_ratio"])
-    chaotic = ((d["lam_halves"] > LAM_CHAOS).all(-1) if "lam" in d
-               else torch.zeros(len(classes), dtype=torch.bool))
-    classes = ["chaotic" if c else a for a, c in zip(classes, chaotic.tolist())]
+    ac = stab.attractor_class(d["attractor"], has_stable, d["amp_ratio"], d.get("peaks"),
+                              d.get("lam_halves"))
+    classes = ac["cls"]
+    CLASSES = list(stab.CLASSES) + (["aperiodic"] if "aperiodic" in classes else [])
     dx, dy = xs[1] - xs[0], ys[1] - ys[0]
-    transient = [(xs[k % len(xs)], ys[k // len(xs)]) for k, a in enumerate(d["attractor"])
-                 if a == "settling" and not chaotic[k]]
+    transient = [(xs[k % len(xs)], ys[k // len(xs)])
+                 for k in ac["transient"].nonzero()[:, 0].tolist()]
 
     P = -1                                     # the aggregate (the only column for E1)
     panels = [
         (img(d["sigma"][:, P]), "σ_tot (nats / neuron / s)",
-         SymLogNorm(linthresh=0.1, vmin=0, vmax=SIG_CAP), "viridis"),
+         SymLogNorm(linthresh=0.1, vmin=0,
+                    vmax=min(SIG_CAP, float(d["sigma"][:, P].nan_to_num().max()))), "viridis"),
         (img(d["r_mean"][:, P]), "r̄_tot (Hz)",
          LogNorm(vmin=max(1e-2, float(d["r_mean"][:, P].min())),
                  vmax=float(d["r_mean"][:, P].max())), "magma"),
@@ -195,8 +186,14 @@ def plot(s, d: dict) -> None:
     if "lam" in d:
         lam = d["lam"] * 1e3                                                  # 1/s
         top = max(1.0, float(lam.abs().max()))
-        panels.append((img(lam), f"λ_max (1/s), over {s.t_lyap:g} ms",
+        lam = torch.where(lam.abs() < stab.LAM_CHAOS * 1e3, 0.0, lam)   # within the threshold
+        panels.append((img(lam), f"λ_max (1/s), over {s.t_lyap:g} ms; white within "
+                       f"±{stab.LAM_CHAOS * 1e3:g}",
                        SymLogNorm(linthresh=1.0, vmin=-top, vmax=top), "RdBu_r"))
+    if "cyc_ent" in d:
+        panels.append((img(an.entropy_share(d["cyc_ent"])),
+                       "share of the entropy in the top 10 % of cycles",
+                       Normalize(vmin=0.1, vmax=1.0), "viridis"))
     ncol = 3 if len(panels) > 4 else 2
     fig, axs = plt.subplots(2, ncol, figsize=(6 * ncol, 10), sharex=True, sharey=True)
     for ax in axs.flat[len(panels):]:
@@ -206,7 +203,7 @@ def plot(s, d: dict) -> None:
                  f"whole cycles of r_E\n"
                  f"white: Hopf (dotted: of an unstable fixed point), dashed: fold;  grey: "
                  f"the same from the cells;  hatched: still in its transient, classed from the "
-                 f"fixed points",
+                 f"fixed points or the trend",
                  fontsize=9)
     for ax, (v, label, norm, cmap) in zip(axs.flat, panels):
         im = ax.imshow(v, origin="lower", extent=ext, aspect="auto", norm=norm, cmap=cmap,

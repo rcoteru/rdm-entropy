@@ -20,6 +20,8 @@ import copy
 
 import torch
 
+import rdme.analysis as an
+import rdme.equations as eq
 from rdme.mean_field import RDMNetwork
 
 
@@ -95,3 +97,22 @@ def peak_return_map(x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     a, b, c = x[:-2], x[1:-1], x[2:]
     h = b[(b > a) & (b >= c) & (b > x.mean())]
     return h[:-1], h[1:]
+
+
+def peaks(x: torch.Tensor) -> list[torch.Tensor]:
+    """ The peak heights of each row of x (B, T), one per cycle (analysis.cycle_peaks), in
+    order. """
+    return [an.cycle_peaks(r)["peak"].float() for r in x.double().cpu()]
+
+
+RENORM = 10.0   # ms between renormalisations of the twin's separation (summary)
+
+
+def summary(mf: RDMNetwork, t_lyap: float, dt: float) -> dict:
+    """ What the classes need, run on from mf's state: the largest Lyapunov exponent over
+    t_lyap ms, "lam" (B,) and its halves "lam_halves" (B, 2), in 1/ms; and the r_E peak
+    heights over the same stretch, "peaks" (a list of (n,)). """
+    o = largest_lyapunov(mf, T=eq.n_steps(t_lyap, dt, name="t_lyap"),
+                         renorm=eq.n_steps(RENORM, dt, name="renorm"), record=True)
+    return dict(lam=o["lam"], lam_halves=o["halves"].T,
+                peaks=peaks(o["m"][..., 0] / dt * 1e3))

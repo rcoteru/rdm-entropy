@@ -10,8 +10,10 @@ run needed: every fixed point and its leading eigenvalue (stability.scan_cut), a
 every tile is in, the bifurcations between them (stability.find_bifurcations, seconds).
 
 Values next to the Hopf point relax too slowly to reach their attractor within the run: they
-are classed by stability.resolve_settling, and hatched on the rate and sigma rows, whose
-numbers there are averages over a transient.
+are classed by stability.attractor_class from the fixed points, and hatched on the rate and
+sigma rows, whose numbers there are averages over a transient. The classes are the paper's
+(stability.CLASSES): async, cycle, torus, chaotic; "aperiodic" where torus and chaos cannot
+be told apart, without --t-lyap.
 
 --ic picks the start, the same at every value unless said: silent or random (the model's);
 fp, each value's own highest fixed point with its rate 1 % up, to tell its basin from the
@@ -32,6 +34,7 @@ import torch
 from matplotlib.colors import LogNorm
 
 import rdme.analysis as an
+import rdme.chaos as ch
 import rdme.equations as eq
 import rdme.stability as stab
 from rdme.runs import chunks, cli, io
@@ -56,6 +59,9 @@ DEFAULTS = dict(
                                 # (2026-12-11); next to the Hopf values relax slower
                                 # still (stability.resolve_settling)
     t_meas=2000.0,              # ms; sigma is averaged over whole cycles
+    t_lyap=None,                # ms of the largest Lyapunov exponent after the measurement
+                                # (chaos.summary; doubles the batch), for the torus and chaotic
+                                # classes; None: none
     t_show=200.0,               # ms of r_E kept per value, for the image
     # the sweep's range and count in rdme.setups: no option, but in the settings, so editing
     # them there names another cache file
@@ -80,6 +86,8 @@ def ic_arg(v: str) -> str:
 def options(p):
     p.add_argument("--ic", type=ic_arg, default=DEFAULTS["ic"],
                    help="silent | random | fp | from:<value of the cut>")
+    p.add_argument("--t-lyap", type=float, default=DEFAULTS["t_lyap"],
+                   help="ms of Lyapunov exponent after the measurement (default: none)")
 
 
 def figs_sub(s) -> str:
@@ -133,10 +141,13 @@ def compute(s, idx: range) -> dict:
     tr = mf.entropy_trajectory(T=eq.n_steps(s.t_meas, s.dt, name="t_meas"), pb=False)
     r, sg = an.per_second(tr, s.dt)                                     # (B, T, P)
     out = an.cycle_summary(r, sg, s.dt)
+    out |= an.cycle_table(r, sg, s.dt)        # every cycle's r_E peak and entropy, over t_meas
     out["attractor"] = stab.classify_attractor(r[..., :len(setup.pops)])
     out["scan"] = scan
     out |= {"values": values, "Q": torch.full((len(values),), mf.Q),
             "r_show": r[:, -eq.n_steps(s.t_show, s.dt, name="t_show"):, 0].float()}
+    # the r_E peak heights per value, for the classes: over the Lyapunov run when there is one
+    out |= ch.summary(mf, s.t_lyap, s.dt) if s.t_lyap else {"peaks": ch.peaks(r[..., 0])}
     print(f"  values {idx.start}..{idx.stop - 1}: Q = {mf.Q}", flush=True)
     return out
 
@@ -148,7 +159,8 @@ def post(s, data: dict) -> dict:
 
 # ── Analysis & Plot ───────────────────────────────────────────────────────────
 
-CLASS_COLORS = {"async": "0.85", "cycle": "#cfe8cf", "settling": "#fbeec1"}
+CLASS_COLORS = {"async": "0.85", "cycle": "#cfe8cf", "torus": "#fbeec1", "aperiodic": "#f5cba7",
+                "chaotic": "#d7bde2"}
 
 
 def shade(ax, x, classes):
@@ -163,19 +175,23 @@ def shade(ax, x, classes):
         i = j + 1
 
 
-def paper(s, d: dict, g, classes) -> plt.Figure:
+def paper(s, d: dict, g, classes, transient) -> plt.Figure:
     """ The figure for the paper, against the cut: r of the first population over the last
     t_show ms (top); sigma of the aggregate (middle); and the bifurcation diagram of the
-    first population (bottom): every sample of that trace, its fixed point (filled where
-    stable, open where not) and its time average. The transient values hatched, the
-    bifurcations dashed and the points of the cut dotted. """
+    first population (bottom): the heights of every peak of r (one branch per peak of a
+    cycle, a band on a torus, a cloud under chaos; over the Lyapunov run, with --t-lyap), its
+    fixed point (filled where stable, open where not) and its time average; with --t-lyap,
+    the largest Lyapunov exponent under it. The transient values hatched, the bifurcations
+    dashed and the points of the cut dotted. """
     x = d["values"].numpy()
     edges = np.concatenate([[x[0]], (x[1:] + x[:-1]) / 2, [x[-1]]])
     c_st, c_un = "#0072B2", "#D55E00"                           # Okabe-Ito blue, vermillion
     with plt.rc_context(io.PAPER_RC):
-        fig, (top, ax, bif) = plt.subplots(3, 1, sharex=True, figsize=(6.0, 4.8),
-                                           constrained_layout=True,
-                                           gridspec_kw=dict(height_ratios=[1.1, 0.8, 1.1]))
+        lam = "lam" in d
+        fig, axs = plt.subplots(3 + lam, 1, sharex=True, figsize=(6.0, 4.8 + 1.2 * lam),
+                                constrained_layout=True,
+                                gridspec_kw=dict(height_ratios=[1.1, 0.8, 1.1] + [0.7] * lam))
+        top, ax, bif = axs[:3]
         img = d["r_show"].numpy().T
         im = top.imshow(np.clip(img, 0.1, None), aspect="auto", origin="lower", cmap="magma",
                         norm=LogNorm(vmin=0.1, vmax=max(1.0, float(img.max()))),
@@ -184,18 +200,16 @@ def paper(s, d: dict, g, classes) -> plt.Figure:
             rf"$r_{{{g.setup.pops[0]}}}$ (Hz)")
         top.set_ylabel(r"$t$ (ms)")
 
-        for i, a in enumerate(d["attractor"]):
-            if a == "settling":
-                ax.axvspan(edges[i], edges[i + 1], fill=False, hatch="////", edgecolor="0.6",
-                           lw=0, zorder=0.5)
+        for i in np.flatnonzero(transient):
+            ax.axvspan(edges[i], edges[i + 1], fill=False, hatch="////", edgecolor="0.6",
+                       lw=0, zorder=0.5)
         ax.plot(x, d["sigma"][:, -1], color="k")
         ax.set_ylabel(r"$\sigma$ (nats neuron$^{-1}$ s$^{-1}$)")
         ax.set_ylim(bottom=0)
 
-        # bifurcation diagram: every sample of the trace, the fixed points, the time average
-        r_show = d["r_show"].numpy()
-        bif.plot(np.repeat(x, r_show.shape[1]), r_show.ravel(), "o", color="0.4", ms=0.8,
-                 mew=0, alpha=0.08, rasterized=True)
+        # bifurcation diagram: the peak heights, the fixed points, the time average
+        bif.plot(np.repeat(x, [len(h) for h in d["peaks"]]), torch.cat(d["peaks"]).numpy(),
+                 "o", color="k", ms=0.6, mew=0, alpha=0.3, rasterized=True)
         step = max(1, len(x) // 60)                             # ~60 markers across
         for sc in d["scan"][::step]:
             for r, n_un in zip(sc["r"][:, 0].tolist(), sc["n_unstable"].tolist()):
@@ -205,16 +219,22 @@ def paper(s, d: dict, g, classes) -> plt.Figure:
         bif.plot(x, d["r_mean"][:, 0], color="k")
         bif.set_yscale("log")
         bif.set_ylabel(rf"$r_{{{g.setup.pops[0]}}}$ (Hz)")
-        bif.set_xlabel(g.label)
+        if lam:
+            axs[3].plot(x, d["lam"].numpy() * 1e3, color="k")
+            axs[3].axhline(0, color="0.5", lw=0.6)
+            axs[3].set_ylabel(r"$\lambda_{\max}$ (s$^{-1}$)")
+        axs[-1].set_xlabel(g.label)
         bif.legend(handles=[
             plt.Line2D([], [], color=c_st, marker="o", ls="none", ms=3,
                        label="fixed point, stable"),
             plt.Line2D([], [], color=c_un, marker="o", ls="none", ms=3, mfc="none",
                        label="fixed point, unstable"),
+            plt.Line2D([], [], color="k", marker="o", ls="none", ms=2, label="peaks"),
             plt.Line2D([], [], color="k", label="time average")],
-            frameon=False, loc="best", fontsize=6)
+            frameon=False, loc="lower center", ncol=4, fontsize=6)
+        bif.set_ylim(bottom=0.4 * bif.get_ylim()[0])       # room for the legend
 
-        for a in (top, ax, bif):
+        for a in axs:
             for b in d["bifs"]:
                 a.axvline(b["value"], color="w" if a is top else "k", ls="--", lw=0.7)
             for v in set(g.presets.values()):
@@ -226,7 +246,7 @@ def paper(s, d: dict, g, classes) -> plt.Figure:
     return fig
 
 
-def traces(s, d: dict, g, classes) -> plt.Figure:
+def traces(s, d: dict, g, classes, transient) -> plt.Figure:
     """ The last t_show ms of r of the first population read two ways: its power spectrum
     against the cut (top; mean removed, Hann window, each value scaled to its own peak, so the
     colour shows where the power sits, not how much there is), and the time series at each
@@ -245,12 +265,13 @@ def traces(s, d: dict, g, classes) -> plt.Figure:
     names = {v: " = ".join(n.rsplit(".", 1)[-1] for n, u in g.presets.items() if u == v)
              for v in g.presets.values()}
     # and the middle of every stretch of one attractor class, settled and at least 2 % of the
-    # cut, that holds no named point (to within half a spacing)
+    # cut, that holds no named point (to within half a spacing); the longest first, up to
+    # ten panels in all
     cls = np.array(classes)
     cut = np.flatnonzero(cls[1:] != cls[:-1]) + 1
     h = (x[-1] - x[0]) / (len(x) - 1) / 2
-    for a, b in zip(np.r_[0, cut], np.r_[cut, len(x)]):
-        if cls[a] == "settling" or b - a < 0.02 * len(x):
+    for a, b in sorted(zip(np.r_[0, cut], np.r_[cut, len(x)]), key=lambda ab: ab[0] - ab[1]):
+        if len(names) >= 10 or transient[a] or b - a < 0.02 * len(x):
             continue
         if not any(x[a] - h <= v <= x[b - 1] + h for v in names):
             names[float(x[(a + b - 1) // 2])] = ""
@@ -319,6 +340,50 @@ def traces(s, d: dict, g, classes) -> plt.Figure:
     return fig
 
 
+def entropy(s, d: dict, g, classes) -> plt.Figure:
+    """ The entropy cycle by cycle, against the cut, over the measurement: every cycle's peak
+    of r of the first population and its entropy (the aggregate sigma over the cycle), the
+    share of the entropy in the top 10 % of cycles (0.1: spread evenly, towards 1: a few
+    bursts carry it), the mean sigma, and with --t-lyap the largest Lyapunov exponent; on the
+    attractor class. """
+    x = d["values"].numpy()
+    lam = "lam" in d
+    pop = g.setup.pops[0]
+    fig, axs = plt.subplots(4 + lam, 1, sharex=True, figsize=(9, 10 + 1.5 * lam),
+                            gridspec_kw=dict(height_ratios=[1, 1.3, 0.7, 0.7] + [0.6] * lam))
+    for ax in axs:
+        shade(ax, x, classes)
+    for ax, k in zip(axs[:2], ("cyc_peak", "cyc_ent")):
+        ax.plot(np.repeat(x, [len(c) for c in d[k]]), torch.cat(d[k]).numpy(), "o", color="k",
+                ms=0.7, mew=0, alpha=0.3, rasterized=True)
+    axs[0].set_yscale("log")
+    axs[0].set_ylabel(f"peak r_{pop} per cycle (Hz)")
+    axs[1].set_yscale("symlog", linthresh=0.05)
+    axs[1].set_ylabel("entropy per cycle\n(nats / neuron)")
+    axs[2].plot(x, an.entropy_share(d["cyc_ent"]).numpy(), color="k", lw=1)
+    axs[2].axhline(0.1, color="0.5", ls=":", lw=0.8)
+    axs[2].set_ylabel("share of the entropy\nin the top 10 % of cycles")
+    axs[3].plot(x, d["sigma"][:, -1].numpy(), color="k", lw=1)
+    axs[3].set_ylim(bottom=0)
+    axs[3].set_ylabel("σ_tot, mean\n(nats / neuron / s)")
+    if lam:
+        axs[4].plot(x, d["lam"].numpy() * 1e3, color="k", lw=1)
+        axs[4].axhline(stab.LAM_CHAOS * 1e3, color="C3", lw=0.8, ls=":")
+        axs[4].set_ylabel("λ_max (1/s)")
+    for ax in axs:
+        for v in set(g.presets.values()):
+            ax.axvline(v, color="0.3", ls=":", lw=0.8)
+    shown = [c for c in CLASS_COLORS if c in classes]
+    axs[0].legend([plt.Rectangle((0, 0), 1, 1, color=CLASS_COLORS[c]) for c in shown], shown,
+                  fontsize=7, ncol=len(shown), loc="lower left", frameon=False)
+    axs[-1].set_xlabel(g.label)
+    fig.suptitle(f"{s.system}: entropy cycle by cycle along {g.label} through {g.sw.at}  ·  "
+                 f"dt = {s.dt:g} ms, {s.ic} start, T_equi {s.t_equi:g} + T_meas {s.t_meas:g} ms",
+                 fontsize=9)
+    fig.tight_layout()
+    return fig
+
+
 def plot(s, d: dict) -> None:
     g = cut(s)
     CUT, FIXED, PRESETS, POPS, T_SHOW = g.sw, g.fixed, g.presets, g.setup.pops, s.t_show
@@ -336,11 +401,14 @@ def plot(s, d: dict) -> None:
         print(f"  {CUT.axis} = {b['value']:.4f} in [{b['lo']:g}, {b['hi']:g}]: {b['kind']}, {extra}")
     x = d["values"].numpy()
     stable = torch.tensor([bool((sc["n_unstable"] == 0).any()) for sc in d["scan"]])
-    classes = stab.resolve_settling(d["attractor"], stable, d["amp_ratio"])
+    ac = stab.attractor_class(d["attractor"], stable, d["amp_ratio"], d.get("peaks"),
+                              d.get("lam_halves"))
+    classes, transient = ac["cls"], ac["transient"].numpy()
     edges = np.concatenate([[x[0]], (x[1:] + x[:-1]) / 2, [x[-1]]])
 
-    fig, axs = plt.subplots(4, 1, sharex=True, figsize=(10, 12),
-                            gridspec_kw=dict(height_ratios=[1.2, 1, 1, 0.8]))
+    lam = "lam" in d
+    fig, axs = plt.subplots(4 + lam, 1, sharex=True, figsize=(10, 12 + 2 * lam),
+                            gridspec_kw=dict(height_ratios=[1.2, 1, 1, 0.8] + [0.8] * lam))
     fig.suptitle(f"{s.system}: mean field along {label} through {CUT.at}  ·  {s.hazard}, "
                  f"dt = {s.dt:g} ms, {s.ic} start, T_equi {s.t_equi:g} + T_meas {s.t_meas:g} ms",
                  fontsize=9)
@@ -379,16 +447,23 @@ def plot(s, d: dict) -> None:
             ax.plot(sc["value"], float(mu), ".", color="k" if mu < 0 else "C3", ms=4)
     ax.axhline(0, color="k", lw=0.8)
     ax.set_ylabel("μ of each fixed point (1/ms)")
-    ax.set_xlabel(label)
+    if lam:                     # the largest Lyapunov exponent, and its two halves
+        ax = axs[4]
+        for h, ls in zip(d["lam_halves"].T, ("--", ":")):
+            ax.plot(x, h.numpy() * 1e3, color="0.5", lw=0.8, ls=ls)
+        ax.plot(x, d["lam"].numpy() * 1e3, color="k", lw=1.2)
+        ax.axhline(stab.LAM_CHAOS * 1e3, color="C3", lw=0.8, ls=":")
+        ax.axhline(0, color="k", lw=0.8)
+        ax.set_ylabel(f"λ_max (1/s), over {s.t_lyap:g} ms\n(halves grey; red: chaotic above)")
+    axs[-1].set_xlabel(label)
 
     for ax in axs[1:]:
         shade(ax, x, classes)
         ax.grid(alpha=0.3)
     for ax in axs[1:3]:
-        for i, a in enumerate(d["attractor"]):
-            if a == "settling":
-                ax.axvspan(edges[i], edges[i + 1], fill=False, hatch="////", edgecolor="0.5",
-                           lw=0, zorder=0.5)
+        for i in np.flatnonzero(transient):
+            ax.axvspan(edges[i], edges[i + 1], fill=False, hatch="////", edgecolor="0.5",
+                       lw=0, zorder=0.5)
     for ax in axs:
         for b in d["bifs"]:
             ax.axvline(b["value"], color="k", ls="--", lw=1)
@@ -401,18 +476,21 @@ def plot(s, d: dict) -> None:
         pn = " = ".join(n for n, u in PRESETS.items() if u == v)
         axs[0].annotate(pn, (v, T_SHOW), fontsize=7, rotation=90, va="top", ha="right",
                         color="w", xytext=(-2, -3), textcoords="offset points")
-    handles = [plt.Rectangle((0, 0), 1, 1, color=v) for v in CLASS_COLORS.values()]
+    shown = [c for c in CLASS_COLORS if c in classes]
+    handles = [plt.Rectangle((0, 0), 1, 1, color=CLASS_COLORS[c]) for c in shown]
     handles.append(plt.Rectangle((0, 0), 1, 1, fill=False, hatch="////", edgecolor="0.5"))
-    axs[3].legend(handles, list(CLASS_COLORS) + ["transient"], fontsize=7, loc="lower right",
+    axs[3].legend(handles, shown + ["transient"], fontsize=7, loc="lower right",
                   title="attractor", title_fontsize=7)
     for ax in axs[1:3]:
         ax.legend(fontsize=7, ncol=2)
     fig.tight_layout()
 
     io.save_figs({"sweep": fig}, __file__, figs_sub(s))
-    io.save_figs({"sweep_traces": traces(s, d, g, classes)}, __file__, figs_sub(s))
-    io.save_figs({"sweep_paper": paper(s, d, g, classes)}, __file__, figs_sub(s),
+    io.save_figs({"sweep_traces": traces(s, d, g, classes, transient)}, __file__, figs_sub(s))
+    io.save_figs({"sweep_paper": paper(s, d, g, classes, transient)}, __file__, figs_sub(s),
                  ext="pdf", dpi=300)
+    if "cyc_ent" in d:
+        io.save_figs({"sweep_entropy": entropy(s, d, g, classes)}, __file__, figs_sub(s))
     if show:
         plt.show()
 

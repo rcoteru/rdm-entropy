@@ -109,3 +109,26 @@ def test_cycle_summary_on_a_cycle_and_a_constant():
     assert out["sigma"][:, 0].tolist() == pytest.approx([40.0, 14.0], abs=2e-2)
     assert out["r_max"][0, 0] == pytest.approx(30.0, abs=1e-2)
     assert out["amp_ratio"][0] == pytest.approx(1.0, abs=1e-3) and math.isnan(out["amp_ratio"][1])
+
+
+def test_cycle_peaks_refine_a_narrow_burst():
+    """ A 1 ms burst every 50.03 ms, its phase drifting against the grid: the sampled maxima
+    jitter by ~1e-3, the refined peaks by ~1e-5. One cycle per burst, its duration the period
+    to a step, and a constant rate integrates to rate x duration. """
+    t = torch.arange(0, 3000.0, DT, dtype=torch.float64)
+    x = 10.0 + 50.0 * torch.exp(-((t % 50.03 - 25.0) / 1.0) ** 2)
+    c = an.cycle_peaks(x, torch.full_like(x, 4.0), DT)
+    assert len(c["peak"]) == 59
+    assert float(c["peak"].std() / c["peak"].mean()) < 5e-5
+    assert torch.allclose(c["dur"], torch.tensor(50.03, dtype=torch.float64), atol=DT)
+    assert torch.allclose(c["ent"], 4.0 * c["dur"] / 1e3)
+    assert len(an.cycle_peaks(torch.full_like(x, 3.0))["peak"]) == 0
+
+
+def test_entropy_share():
+    """ Even cycles give the top fraction itself; one cycle carrying it all gives 1; too few
+    cycles give nan. """
+    s = an.entropy_share([torch.ones(100), torch.cat([torch.full((1,), 5.0), torch.zeros(99)]),
+                          torch.ones(5)])
+    assert torch.allclose(s[:2], torch.tensor([0.1, 1.0], dtype=torch.float64))
+    assert s[2].isnan()

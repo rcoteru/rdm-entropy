@@ -18,7 +18,8 @@ Each section answers one question:
                           the characteristic equation).
   Attractors              what does a run actually reach? classify_attractor,
                           on trajectories from batched runs; resolve_settling
-                          for the runs too slow near a bifurcation to have got there. Not a bifurcation
+                          for the runs too slow near a bifurcation to have got there;
+                          attractor_class for the classes of the paper. Not a bifurcation
                           question: a cycle growing into bursts, or one coexisting with a
                           stable fixed point, is invisible to the fixed points.
 
@@ -1112,3 +1113,69 @@ def resolve_settling(classes: Sequence[str], stable: torch.Tensor,
             c = "cycle"
         out.append(c)
     return out
+
+
+CLASSES = ("async", "cycle", "torus", "chaotic")   # the classes of the paper, one per cell
+K_MAX = 32          # longest period, in peaks, told from a torus. Periodic windows of 8 and
+                    # 10 peaks sit inside the E-I chaos at w_EE = 1340 (2026-12-22)
+H_TOL = 2e-3        # of the largest peak: heights this close repeat
+DRIFT = 0.9         # |mean sign| of successive peak changes above which the peaks drift: a
+                    # transient. Tori and chaos beside the E-I Hopf-Hopf point stay below
+                    # 0.46 (31 x 31 cells after 10 s, 2026-12-22)
+LAM_CHAOS = 1e-3    # 1/ms: chaotic where both halves of the exponent's average exceed it. The
+                    # cycles beside the E-I Hopf-Hopf point stay below in each half (up to
+                    # 0.97 /s), the weakest chaotic cell there is above (1.4, 2.4 /s; 2026-12-22)
+
+
+def peak_period(h: torch.Tensor) -> int:
+    """ The smallest k <= K_MAX (and half the record) with h[i + k] = h[i] for every peak, to
+    H_TOL of the largest; 0 if none. h (n,) peak heights in order. """
+    h = h.double()
+    tol = H_TOL * float(h.abs().max())
+    for k in range(1, min(K_MAX, len(h) // 2) + 1):
+        if float((h[k:] - h[:-k]).abs().max()) <= tol:
+            return k
+    return 0
+
+
+def attractor_class(classes: Sequence[str], stable: torch.Tensor, amp_ratio: torch.Tensor,
+                    peaks: Sequence[torch.Tensor] | None = None,
+                    lam_halves: torch.Tensor | None = None) -> dict:
+    """ One of CLASSES per cell, from classify_attractor's `classes`, the fixed points'
+    `stable` and `amp_ratio` (as for resolve_settling), the r_E peak heights `peaks` per cell
+    and the halves of the largest Lyapunov exponent `lam_halves` (B, 2) in 1/ms:
+
+      chaotic  both halves of lambda above LAM_CHAOS.
+      async    settled, or a transient ringing onto a stable fixed point (resolve_settling).
+      cycle    the peaks repeat with a period of at most K_MAX peaks (peak_period); "k"
+               holds it.
+      torus    they do not, nor drift, and lambda is not above LAM_CHAOS.
+
+    Without lambda the last cannot be told from chaos: "aperiodic" instead. Without peaks a
+    cell is classed as resolve_settling has it. Cells still in their transient -- the run's
+    amplitude moving (classify_attractor's "settling"), or the peaks drifting one way -- keep
+    the class of the evidence (resolve_settling, else the amplitude's trend) and are flagged
+    in "transient", for debugging.
+
+    Returns dict(cls=list, k=(B,) int with 0 where not a cycle, transient=(B,) bool). """
+    resolved = resolve_settling(classes, stable, amp_ratio)
+    B = len(resolved)
+    chaotic = ((lam_halves > LAM_CHAOS).all(-1) if lam_halves is not None
+               else torch.zeros(B, dtype=torch.bool))
+    out, k, transient = [], torch.zeros(B, dtype=torch.long), torch.zeros(B, dtype=torch.bool)
+    for i, (raw, c) in enumerate(zip(classes, resolved)):
+        trend = "async" if float(amp_ratio[i]) < 1 else "cycle"
+        if chaotic[i]:
+            c = "chaotic"
+        elif c == "async" or peaks is None or len(peaks[i]) < 3:
+            transient[i] = raw == "settling"
+            c = trend if c == "settling" else c
+        elif n := peak_period(peaks[i]):
+            c, k[i] = "cycle", n
+        elif abs(float(peaks[i].diff().sign().mean())) > DRIFT:
+            transient[i] = True
+            c = trend if c == "settling" else c
+        else:
+            c = "torus" if lam_halves is not None else "aperiodic"
+        out.append(c)
+    return dict(cls=out, k=k, transient=transient)
