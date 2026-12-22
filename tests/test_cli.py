@@ -45,7 +45,7 @@ def test_run_then_plot(script):
     main, log, plotted, cache = script
     main("run")
     assert log == chunks.tiles(N, 3)
-    assert len(list(cache.glob("fake_E1_*.pt"))) == 1   # merged, since every part exists
+    assert len(list(cache.glob("fake_E1-f3det.J.async_*.pt"))) == 1   # merged, since every part exists
     main("plot")
     s, d = plotted[0]
     assert torch.equal(d["x"], torch.arange(N, dtype=torch.float64) * 0.1)
@@ -56,7 +56,7 @@ def test_run_then_plot(script):
 def test_settings_in_the_files(script):
     main, _, _, cache = script
     main("run", "--dt", "0.05")
-    (out,) = cache.glob("fake_E1_*.pt")
+    (out,) = cache.glob("fake_E1-f3det.J.async_*.pt")
     want = dict(system="E1", preset=["f3det.J.async"], dt=0.05, tile=3, tol=1e-2, t=0.1)
     assert torch.load(out, weights_only=False)["settings"] == want
     for p in (cache / "fake_E1").glob("*.pt"):
@@ -146,4 +146,6 @@ def test_tag_and_figure_folder():
     assert cli.tag(s) == "E1-f3fast.J-from400"
     assert cli.fig_sub(s, {"dt": 0.1, "t_equi": 2000.0}) == "E1-f3fast.J-from400-dt0.05"
     assert cli.tag(SimpleNamespace(system="E1", map="f3osc.tau_s.tau_m", ic="silent")) \
-        == "E1-f3osc.tau_s.tau_m"
+        == "E1-f3osc.tau_s.tau_m-silent"
+    assert cli.tag(SimpleNamespace(system="EI", preset=["f5", "f5.w_EI.cycle"], ic="random")) \
+        == "EI-f5+f5.w_EI.cycle-random"

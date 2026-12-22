@@ -12,7 +12,7 @@ computes nothing. With several such groups (another dt, say), the one with the m
 drawn, or --match picks one by setting=value pairs, e.g. --match dt=0.05; the figure folder
 then carries the pairs.
 
-    uv run scripts/ic_overlay.py --system E1 --sweep f3fast.J """
+    uv run scripts/sweep_ic_overlay.py --system E1 --sweep f3fast.J """
 
 import argparse
 from pathlib import Path
@@ -33,8 +33,10 @@ def groups(system: str, sweep: str) -> dict[tuple, dict[str, dict]]:
     """ The sweep's cache files, grouped by every setting but ic: {settings: {ic: data}}. """
     root = chunks.cache_root(Path(__file__).resolve().parents[1] / "cache")
     out: dict[tuple, dict[str, dict]] = {}
-    for f in sorted(root.glob(f"sweep_{system}-{sweep}_*.pt")):
+    for f in sorted(root.glob(f"sweep_{system}-{sweep}-*_*.pt")):
         c = torch.load(f, weights_only=False)
+        if c["settings"]["sweep"] != sweep:
+            continue
         rest = tuple(sorted((k, v) for k, v in c["settings"].items() if k != "ic"))
         out.setdefault(rest, {})[c["settings"]["ic"]] = c["data"]
     return out
@@ -113,7 +115,7 @@ def main():
     axs[0].legend(ncol=len(order) + 2, fontsize=8, frameon=False, loc="upper left")
     axs[1].set_xlabel(setup.axes[sw.axis].label)
     tag = "".join(f"-{k}{v}" for k, v in sorted(match.items()))
-    io.save_figs({"ic_overlay": fig}, __file__, f"{a.system}-{a.sweep}{tag}")
+    io.save_figs({"sweep_ic_overlay": fig}, __file__, f"{a.system}-{a.sweep}{tag}")
 
 
 if __name__ == "__main__":

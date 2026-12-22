@@ -11,6 +11,7 @@ age distributions (mf_vs_sm); for E-I also the attractor in the (r_E, r_I) plane
 import math
 import time
 from collections.abc import Sequence
+from types import SimpleNamespace
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -38,6 +39,9 @@ DEFAULTS = dict(
                                 # the silent start, and reaches its cycle at ~6.5 s (2026-12-11)
     t_meas=5000.0,              # ms; the spin sigma is a plain average: within ~1.3 % of the
                                 # mean field at 5000 ms on f3det.J.cycle, -2.5 % at 2000
+    # the points' parameters in rdme.setups: no option, but in the settings, so moving a point
+    # there names another cache file
+    points=lambda s: {n: SETUPS[s["system"]].point(n) for n in s["preset"]},
     spikes=False,               # keep the spin raster of the recording, for the spin ISI CV;
                                 # int8 (t_meas/dt, N): 1 GB at the defaults
     device="cpu",               # faster than cuda for a single system
@@ -398,7 +402,8 @@ def report(s, name: str, mf_run: dict, sm_run: dict) -> None:
         fig.tight_layout()
         figs["attractor"] = fig
 
-    io.save_figs(figs, __file__, f"{s.system}-{name}")
+    io.save_figs(figs, __file__, cli.fig_sub(SimpleNamespace(**vars(s) | {"preset": [name]}),
+                                             DEFAULTS))
 
 
 if __name__ == "__main__":

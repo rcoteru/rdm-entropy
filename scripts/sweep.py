@@ -83,7 +83,7 @@ def options(p):
 
 
 def figs_sub(s) -> str:
-    """ The figure folder: the silent start's keeps the plain name. """
+    """ The figure folder: the cache name's tag, plus the settings off their defaults. """
     return cli.fig_sub(s, DEFAULTS)
 
 

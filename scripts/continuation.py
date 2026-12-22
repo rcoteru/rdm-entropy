@@ -185,7 +185,8 @@ def plot(s, d: dict) -> None:
     axs[0].legend(h + [Patch(fc="0.92", ec="0.5", lw=0.6)], lab + ["a stable fixed point exists"], fontsize=8, loc="lower right",
                   frameon=False)
     axs[1].set_xlabel(label)
-    io.save_figs({"continuation": fig}, __file__, f"{s.system}-{s.sweep}-{s.lo:g}-{s.hi:g}-{s.chains}ch-dt{s.dt:g}")
+    io.save_figs({"continuation": fig}, __file__,
+                 f"{cli.tag(s)}-{s.lo:g}-{s.hi:g}-{s.chains}ch-dt{s.dt:g}")
     if show:
         plt.show()
 

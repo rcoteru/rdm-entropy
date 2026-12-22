@@ -116,11 +116,14 @@ def settings(s: SimpleNamespace) -> dict:
 
 
 def tag(s: SimpleNamespace) -> str:
-    """ The readable part of a run's names: <system>[-<map or sweep>][-<ic>], the start left
-    out when silent and its colon dropped (from:400 -> from400). """
-    t = "-".join(getattr(s, k) for k in ("system", "map", "sweep") if hasattr(s, k))
-    ic = getattr(s, "ic", "silent")
-    return t + ("" if ic == "silent" else f"-{ic.replace(':', '')}")
+    """ The readable part of a run's names: <system>[-<map or sweep>][-<points>]-<ic>, the
+    points joined by + and the start's colon dropped (from:400 -> from400). """
+    t = [getattr(s, k) for k in ("system", "map", "sweep") if hasattr(s, k)]
+    if hasattr(s, "preset"):
+        t.append("+".join(s.preset))
+    if hasattr(s, "ic"):
+        t.append(s.ic.replace(":", ""))
+    return "-".join(t)
 
 
 # settings that name a figure folder when they differ from the script's default
