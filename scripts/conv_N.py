@@ -4,8 +4,8 @@ against the mean field at the same hazard and dt, so the discretization error is
 cancels. The mean field is the N -> infinity limit: the excess variance should fall as 1/N, and
 r_mean, the period and sigma should reach the mean field's values. 
 
-    uv run scripts/N_convergence.py run
-    uv run scripts/N_convergence.py plot
+    uv run scripts/conv_N.py run
+    uv run scripts/conv_N.py plot
 
 (rdme.runs.cli: `list` for the names, `-h` per subcommand for the options.) """
 
@@ -202,9 +202,9 @@ def plot(s, data: dict) -> None:
                  fontsize=10)
     fig.tight_layout()
 
-    io.save_figs({"N_convergence": fig}, __file__, s.system, dpi=120)
+    io.save_figs({"conv_N": fig}, __file__, s.system, dpi=120)
     (io.fig_dir(__file__, s.system) / "tables.txt").write_text(
-        f"N_convergence.py; {hazard}; dt {dt:g} ms; {IC} start; T_equi {T_EQUI:g} ms, "
+        f"conv_N.py; {hazard}; dt {dt:g} ms; {IC} start; T_equi {T_EQUI:g} ms, "
         f"T_meas {T_MEAS:g} ms; N {NS}, seeds {SEEDS}; mean field over whole cycles "
         f"(analysis.cycle_window), spins plain averages with block errors (whole mean-field periods on a cycle), spin "
         f"period from analysis.noisy_cycles; z = (sigma - sigma_MF) / se\n\n"

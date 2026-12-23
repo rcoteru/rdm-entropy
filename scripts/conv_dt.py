@@ -7,8 +7,8 @@ verdict, from the period's order and from the per-halving increment of H_rev aga
 r_mean ln 2, the divergent part of the path entropies. Figures: the dt sequences of the
 aggregate, and on oscillating points the phase profile of the per-step sigma at each dt.
 
-    uv run scripts/dt_convergence.py run --system E1
-    uv run scripts/dt_convergence.py plot --system E1
+    uv run scripts/conv_dt.py run --system E1
+    uv run scripts/conv_dt.py plot --system E1
 
 (rdme.runs.cli: `list` for the names, `-h` per subcommand for the options.) """
 
@@ -326,11 +326,11 @@ def plot(s, data: dict) -> None:
                  f"{s.t_meas:g} ms, whole cycles of r_{P0})", fontsize=10)
     fig.tight_layout()
 
-    io.save_figs({"dt_convergence": fig} | figs, __file__, s.system, dpi=120)
-    io.save_figs({"dt_convergence_paper": paper(VV, DTS, HAZARDS, AGG)}, __file__, s.system,
+    io.save_figs({"conv_dt": fig} | figs, __file__, s.system, dpi=120)
+    io.save_figs({"conv_dt_paper": paper(VV, DTS, HAZARDS, AGG)}, __file__, s.system,
                  ext="pdf")
     (io.fig_dir(__file__, s.system) / "tables.txt").write_text(
-        f"dt_convergence.py, {s.system}; mean field only; {tuple(HAZARDS)}; {s.ic} start; "
+        f"conv_dt.py, {s.system}; mean field only; {tuple(HAZARDS)}; {s.ic} start; "
         f"dt {tuple(DTS)}; T_equi {s.t_equi:g} ms, T_meas {s.t_meas:g} ms; averages over whole "
         f"cycles of r_{P0} (analysis.cycle_window); orders and Richardson from "
         f"analysis.observed_order / richardson on the finest three steps with p in {P_RANGE}; "

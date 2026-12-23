@@ -6,8 +6,8 @@ the period of the first population, each against its value at the finest tol. Pa
 adds age bins past tol's, so where these converge in tol the padding of a batch cannot move
 them either.
 
-    uv run scripts/tol_convergence.py run --system E1
-    uv run scripts/tol_convergence.py plot --system E1
+    uv run scripts/conv_tol.py run --system E1
+    uv run scripts/conv_tol.py plot --system E1
 
 (rdme.runs.cli: `list` for the names, `-h` per subcommand for the options.) """
 
@@ -44,7 +44,7 @@ DEFAULTS = dict(
 KEYS = ("m", "sigma", "m_tot", "sigma_tot")
 OBS = {"sigma": "σ", "r_mean": "mean r", "r_max": "max r", "period": "period"}
 ZERO  = 1e-6    # sigma below this many nats per spike (sigma / r_mean) at the finest tol is
-                # zero, as in dt_convergence: then sigma / r_mean itself is drawn
+                # zero, as in conv_dt: then sigma / r_mean itself is drawn
 FLOOR = 1e-16   # differences of exactly zero are drawn here, at rounding level
 show = False   # open the figures at the end; they are saved either way
 
@@ -136,9 +136,9 @@ def plot(s, data: dict) -> None:
                  f"{s.t_meas:g} ms, whole cycles  ·  grey line: the maps' tol; shaded: rounding "
                  f"level (exact agreement drawn at {FLOOR:g})", fontsize=9)
     fig.tight_layout()
-    io.save_figs({"tol_convergence": fig}, __file__, s.system, dpi=120)
+    io.save_figs({"conv_tol": fig}, __file__, s.system, dpi=120)
     (io.fig_dir(__file__, s.system) / "tables.txt").write_text(
-        f"tol_convergence.py, {s.system}; mean field, each point alone; {s.hazard}, dt "
+        f"conv_tol.py, {s.system}; mean field, each point alone; {s.hazard}, dt "
         f"{s.dt:g}, {s.ic} start, T_equi {s.t_equi:g} + T_meas {s.t_meas:g} ms; averages over "
         f"whole cycles (analysis.cycle_summary)\n\n" + "\n".join(lines) + "\n")
     if show:
