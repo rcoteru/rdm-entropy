@@ -25,6 +25,7 @@ import torch
 from matplotlib.patches import Patch
 
 import rdme.analysis as an
+import rdme.chaos as ch
 import rdme.equations as eq
 import rdme.stability as stab
 from rdme.runs import cli, io
@@ -94,6 +95,7 @@ def compute(s, idx: range) -> dict:
         r, sg = an.per_second(tr, s.dt)
         o = an.cycle_summary(r, sg, s.dt)
         o["attractor"] = stab.classify_attractor(r[..., :len(setup.pops)])
+        o["peaks"] = ch.peaks(r[..., 0])
         o["values"] = vals[row]
         outs.append(o)
         prev = mf
@@ -136,13 +138,17 @@ def plot(s, d: dict) -> None:
         ok[i, :n] = (sc["n_unstable"] == 0).numpy()
         n_un[i] = int(sc["n_unstable"].sum())
     stable = ok.any(1)
-    # transient: a run that has not reached a cycle where no stable fixed point exists, still
-    # on the unstable one or leaving it. Next to a Hopf its growth rate goes to zero, so no
-    # finite run leaves it there, from any start: not a branch, so the lines break there
+    # transient: a run classed async where no stable fixed point exists, still on the
+    # unstable one or leaving it. Next to a Hopf its growth rate goes to zero, so no finite
+    # run leaves it there, from any start: not a branch, so the lines break there
     on_stable = dict(zip(np.round(x_fp, 9), stable))
     values = d["values"].numpy()
-    transient = (np.array(d["attractor"]) != "cycle") & ~np.array(
-        [on_stable[v] for v in np.round(values, 9)])
+    st_v = np.array([on_stable[v] for v in np.round(values, 9)])
+    cls = np.array(stab.attractor_class(d["attractor"], torch.tensor(st_v), d["amp_ratio"],
+                                        d.get("peaks"))["cls"])
+    transient = (cls == "async") & ~st_v
+    # neither a fixed point nor a cycle of one or two peaks: locked or aperiodic (no lambda)
+    other = ~np.isin(cls, ("async", "cycle"))
     for direction in DIRECTIONS:
         m = dirs == direction
         o = np.argsort(values[m])
@@ -152,9 +158,11 @@ def plot(s, d: dict) -> None:
         for a, y in zip(axs, (d["r_mean"][m, 0].numpy()[o], d["sigma"][m, -1].numpy()[o])):
             a.plot(x, np.where(tr, np.nan, y), **kw)
             a.plot(x[tr], y[tr], "x", color=COLORS[direction], ms=5, mew=1)
+            a.plot(x[other[m][o]], y[other[m][o]], "o", color=COLORS[direction], ms=3, mfc="none")
             kw.pop("label", None)
     axs[0].plot([], [], "x", color="0.3", ms=5, mew=1,
                 label="transient: still on, or leaving, an unstable fixed point")
+    axs[0].plot([], [], "o", color="0.3", ms=3, mfc="none", label="locked or aperiodic")
     # solid where stable, dotted where not; grey bands where a stable one exists; dashed lines
     # where the count of stable ones changes, dotted where only the count of unstable
     # eigenvalues does

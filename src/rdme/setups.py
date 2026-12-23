@@ -440,6 +440,9 @@ E1 = System(
         # 0.1, 10 s from silent: r 85.83/85.84 Hz, sigma 9.112/9.120, period 5.968/5.967 ms
         # (mean field / spins) (2026-12-10)
         "f3fast": dict(J=500.0, E=15.0, beta=1.6),
+        # between f3det and f3fast, where the f3.beta.J bistable band is widest (J ~360-470
+        # at dt = 0.05) and the J line passes the Hopf-Hopf point (~1.15-1.2, 590) (2026-12-23)
+        "f3mid": dict(J=400.0, E=15.0, beta=1.3),
         # f3det coupled at f3det.J.cycle (1.35 J_H), the point the two timescales move
         # through: tau_s is idle at J = 0
         "f3osc": dict(J=215.0, E=15.0, beta=1.0),
@@ -486,6 +489,8 @@ E1 = System(
                      "burst": 465.0,     # 1.30 J_H: burst cycle, the ~150 Hz pair unstable
                      "escape": 474.0,    # 1.32 J_H: near the fixed point, mu ~0.003 /ms
                      "beating": 580.0}),  # 1.62 J_H: beating, period ~12 ms, two pairs
+        # J through f3mid, for continuation.py: the bistable band at its widest
+        Sweep("f3mid", "J", 0.0, 900.0, 601),
         # tau_m through f3osc4, the map's tau_m axis. Hopf points from the map's curve (dt =
         # 0.1, 2026-12-21): tau_m 7.16 (~105 Hz), 15.28 (~35 Hz) and 29.26 (~11.5 Hz), cycles
         # below the first and between the other two. On the map's column, sigma grows about
