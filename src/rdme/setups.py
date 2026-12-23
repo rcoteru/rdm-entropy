@@ -515,6 +515,10 @@ E1 = System(
         # beta = 1.9 changes with dt. dt = 0.1 only (phase_map.py, sweep.py, 2026-12-09)
         # J to 750 for the production map (2026-12-22)
         Map("f3", ("beta", "J"), ranges=((0.02, 2.0), (0.0, 750.0))),
+        # Where the two Hopf curves meet (~1.15-1.2, 590 at dt = 0.05); the production maps
+        # have single chaotic cells at (1.27, 600) at dt = 0.1 and (1.168, 592.5) at 0.05.
+        # The upper boundaries move with dt here, so dt 0.05 and 0.025 (2026-12-23)
+        Map("f3", ("beta", "J"), ranges=((1.0, 1.5), (520.0, 660.0)), label="hh"),
         # The two timescales. A coarse scan_cut (dt = 0.1, 2026-12-21): one fixed point
         # everywhere (tau_s does not move it; r* 142 Hz at tau_m 5 down to 8 Hz at 40), unstable
         # for tau_s below ~3-6 ms over tau_m ~10-35, the f3det point (3, 20) ~2 ms inside;
