@@ -159,7 +159,8 @@ def post(s, data: dict) -> dict:
 
 # ── Analysis & Plot ───────────────────────────────────────────────────────────
 
-CLASS_COLORS = {"async": "0.85", "cycle": "#cfe8cf", "torus": "#fbeec1", "aperiodic": "#f5cba7",
+CLASS_COLORS = {"async": "0.85", "cycle": "#cfe8cf", "locked": "#cde0f5", "torus": "#fbeec1",
+                "aperiodic": "#f5cba7",
                 "chaotic": "#d7bde2"}
 
 

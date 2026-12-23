@@ -199,24 +199,27 @@ def test_resolve_settling():
 
 def test_attractor_class():
     """ The paper's classes from the peaks and lambda: a P2 cycle, a torus (peaks filling an
-    interval, lambda ~ 0), chaos, async, and a transient whose peaks drift one way; without
+    interval, lambda ~ 0), chaos, async, a transient whose peaks drift one way, and a cycle of
+    three peaks (locked); without
     lambda the torus is "aperiodic", and without peaks the classes are resolve_settling's. """
     n = 60
     p2 = torch.tensor([10.0, 12.0] * (n // 2))
+    p3 = torch.tensor([10.0, 12.0, 15.0] * (n // 3))
     torus = 10.0 + torch.sin(math.pi * (math.sqrt(5) - 1) * torch.arange(n))   # golden mean
     drift = 10.0 + torch.arange(n) * 0.1
-    classes = ["cycle", "settling", "settling", "async", "settling"]
-    stable = torch.tensor([False, False, False, True, False])
-    ratio = torch.tensor([1.0, 0.9, 1.2, float("nan"), 1.5])
-    peaks = [p2, torus, torus, torch.zeros(0), drift]
-    lam = torch.tensor([[0.0, 0.0], [1e-4, -1e-4], [5e-3, 4e-3], [-1e-2, -1e-2], [1e-4, 1e-4]])
+    classes = ["cycle", "settling", "settling", "async", "settling", "cycle"]
+    stable = torch.tensor([False, False, False, True, False, False])
+    ratio = torch.tensor([1.0, 0.9, 1.2, float("nan"), 1.5, 1.0])
+    peaks = [p2, torus, torus, torch.zeros(0), drift, p3]
+    lam = torch.tensor([[0.0, 0.0], [1e-4, -1e-4], [5e-3, 4e-3], [-1e-2, -1e-2], [1e-4, 1e-4],
+                        [8e-4, 0.0]])
     a = stab.attractor_class(classes, stable, ratio, peaks, lam)
-    assert a["cls"] == ["cycle", "torus", "chaotic", "async", "cycle"]
-    assert a["k"].tolist() == [2, 0, 0, 0, 0]
-    assert a["transient"].tolist() == [False, False, False, False, True]
+    assert a["cls"] == ["cycle", "torus", "chaotic", "async", "cycle", "locked"]
+    assert a["k"].tolist() == [2, 0, 0, 0, 0, 3]
+    assert a["transient"].tolist() == [False, False, False, False, True, False]
     assert stab.attractor_class(classes, stable, ratio, peaks)["cls"][1:3] == ["aperiodic"] * 2
     assert stab.attractor_class(classes, stable, ratio)["cls"] == \
-        ["cycle", "async", "cycle", "async", "cycle"]
+        ["cycle", "async", "cycle", "async", "cycle", "cycle"]
 
 
 # Bifurcation curves on a map: E1's (E, J) plane through f3det, at dt = 0.2

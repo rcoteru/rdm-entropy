@@ -1115,7 +1115,11 @@ def resolve_settling(classes: Sequence[str], stable: torch.Tensor,
     return out
 
 
-CLASSES = ("async", "cycle", "torus", "chaotic")   # the classes of the paper, one per cell
+CLASSES = ("async", "cycle", "locked", "torus", "chaotic")  # the paper's, one per cell
+K_LOCK = 3          # a cycle of this many peaks or more is "locked": in the E-I wedge the
+                    # windows of 3, 6, 7, 8, 10 peaks sit among tori and chaos, tori locked
+                    # into a periodic orbit; P1 and P2 are the branches off the Hopf. Locked
+                    # and torus together are the quasi-periodic states of the text
 K_MAX = 32          # longest period, in peaks, told from a torus. Periodic windows of 8 and
                     # 10 peaks sit inside the E-I chaos at w_EE = 1340 (2026-12-22)
 H_TOL = 2e-3        # of the largest peak: heights this close repeat
@@ -1150,8 +1154,9 @@ def attractor_class(classes: Sequence[str], stable: torch.Tensor, amp_ratio: tor
 
       chaotic  the second half of lambda above LAM_CHAOS.
       async    settled, or a transient ringing onto a stable fixed point (resolve_settling).
-      cycle    the peaks repeat with a period of at most K_MAX peaks (peak_period); "k"
+      cycle    the peaks repeat with a period of fewer than K_LOCK peaks (peak_period); "k"
                holds it.
+      locked   they repeat with a period of K_LOCK to K_MAX peaks: a mode-locked torus.
       torus    they do not, nor drift, and that half is not above LAM_CHAOS.
 
     Without lambda the last cannot be told from chaos: "aperiodic" instead. Without peaks a
@@ -1174,7 +1179,7 @@ def attractor_class(classes: Sequence[str], stable: torch.Tensor, amp_ratio: tor
             transient[i] = raw == "settling"
             c = trend if c == "settling" else c
         elif n := peak_period(peaks[i]):
-            c, k[i] = "cycle", n
+            c, k[i] = "cycle" if n < K_LOCK else "locked", n
         elif abs(float(peaks[i].diff().sign().mean())) > DRIFT:
             transient[i] = True
             c = trend if c == "settling" else c
