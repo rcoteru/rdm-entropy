@@ -217,6 +217,10 @@ def test_attractor_class():
     assert a["cls"] == ["cycle", "torus", "chaotic", "async", "cycle", "locked"]
     assert a["k"].tolist() == [2, 0, 0, 0, 0, 3]
     assert a["transient"].tolist() == [False, False, False, False, True, False]
+    # a narrow burst's sampled heights jitter by ~2 % without repeating: a cycle, not a torus
+    jitter = 500.0 * (1 + 0.02 * torch.sin(math.pi * (math.sqrt(5) - 1) * torch.arange(n)))
+    assert stab.attractor_class(["settling"], torch.tensor([False]), torch.tensor([1.0]),
+                                [jitter], torch.zeros(1, 2))["cls"] == ["cycle"]
     assert stab.attractor_class(classes, stable, ratio, peaks)["cls"][1:3] == ["aperiodic"] * 2
     assert stab.attractor_class(classes, stable, ratio)["cls"] == \
         ["cycle", "async", "cycle", "async", "cycle", "cycle"]

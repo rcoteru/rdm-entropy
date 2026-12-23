@@ -1126,6 +1126,12 @@ H_TOL = 2e-3        # of the largest peak: heights this close repeat
 DRIFT = 0.9         # |mean sign| of successive peak changes above which the peaks drift: a
                     # transient. Tori and chaos beside the E-I Hopf-Hopf point stay below
                     # 0.46 (31 x 31 cells after 10 s, 2026-12-22)
+SPREAD = 0.05       # of the largest peak: heights spread less than this are a cycle, its
+                    # period not read. In E1 at beta >~ 1.4 the bursts are a few steps wide
+                    # (r_E peaks ~700-1000 Hz) and their sampled heights jitter by 0.2-1.7 %,
+                    # never repeating (868 "tori" at dt = 0.1, 170 at 0.05) or repeating with
+                    # the sampling phase (133 "locked" at 0.1, 92 at 0.05). E-I tori and
+                    # locked tori spread theirs over tens of percent (2 of 325 locked under)
 LAM_CHAOS = 5e-4    # 1/ms: chaotic where the second half of the exponent's average exceeds it.
                     # The first half is biased up while the separation aligns with the most
                     # unstable direction (+0.1..+1.25 /s on cycles). Over the second 10 s,
@@ -1154,8 +1160,9 @@ def attractor_class(classes: Sequence[str], stable: torch.Tensor, amp_ratio: tor
 
       chaotic  the second half of lambda above LAM_CHAOS.
       async    settled, or a transient ringing onto a stable fixed point (resolve_settling).
-      cycle    the peaks repeat with a period of fewer than K_LOCK peaks (peak_period); "k"
-               holds it.
+      cycle    the peaks stay within SPREAD of the largest ("k" 0: narrow bursts, sampled
+               heights jittering), or repeat with a period of fewer than K_LOCK peaks
+               (peak_period; "k" holds it).
       locked   they repeat with a period of K_LOCK to K_MAX peaks: a mode-locked torus.
       torus    they do not, nor drift, and that half is not above LAM_CHAOS.
 
@@ -1178,6 +1185,9 @@ def attractor_class(classes: Sequence[str], stable: torch.Tensor, amp_ratio: tor
         elif c == "async" or peaks is None or len(peaks[i]) < 3:
             transient[i] = raw == "settling"
             c = trend if c == "settling" else c
+        elif float(peaks[i].max() - peaks[i].min()) < SPREAD * float(peaks[i].max()):
+            c = "cycle"         # a burst too narrow for its sampled heights to repeat, or to
+                                # repeat only with the sampling phase: no period read
         elif n := peak_period(peaks[i]):
             c, k[i] = "cycle" if n < K_LOCK else "locked", n
         elif abs(float(peaks[i].diff().sign().mean())) > DRIFT:
