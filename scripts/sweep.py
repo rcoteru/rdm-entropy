@@ -220,7 +220,7 @@ def paper(s, d: dict, g, classes, transient) -> plt.Figure:
         bif.set_yscale("log")
         bif.set_ylabel(rf"$r_{{{g.setup.pops[0]}}}$ (Hz)")
         if lam:
-            axs[3].plot(x, d["lam"].numpy() * 1e3, color="k")
+            axs[3].plot(x, d["lam_halves"][:, 1].numpy() * 1e3, color="k")   # as classed
             axs[3].axhline(0, color="0.5", lw=0.6)
             axs[3].set_ylabel(r"$\lambda_{\max}$ (s$^{-1}$)")
         axs[-1].set_xlabel(g.label)
@@ -369,9 +369,9 @@ def entropy(s, d: dict, g, classes) -> plt.Figure:
     axs[3].set_ylim(bottom=0)
     axs[3].set_ylabel("σ_tot, mean\n(nats / neuron / s)")
     if lam:
-        axs[4].plot(x, d["lam"].numpy() * 1e3, color="k", lw=1)
+        axs[4].plot(x, d["lam_halves"][:, 1].numpy() * 1e3, color="k", lw=1)
         axs[4].axhline(stab.LAM_CHAOS * 1e3, color="C3", lw=0.8, ls=":")
-        axs[4].set_ylabel("λ_max (1/s)")
+        axs[4].set_ylabel(f"λ_max (1/s),\nlast {s.t_lyap / 2:g} ms")
     for ax in axs:
         for v in set(g.presets.values()):
             ax.axvline(v, color="0.3", ls=":", lw=0.8)
@@ -456,7 +456,8 @@ def plot(s, d: dict) -> None:
         ax.plot(x, d["lam"].numpy() * 1e3, color="k", lw=1.2)
         ax.axhline(stab.LAM_CHAOS * 1e3, color="C3", lw=0.8, ls=":")
         ax.axhline(0, color="k", lw=0.8)
-        ax.set_ylabel(f"λ_max (1/s), over {s.t_lyap:g} ms\n(halves grey; red: chaotic above)")
+        ax.set_ylabel(f"λ_max (1/s), over {s.t_lyap:g} ms\n(halves grey; red: chaotic "
+                      "where the second is above)")
     axs[-1].set_xlabel(label)
 
     for ax in axs[1:]:

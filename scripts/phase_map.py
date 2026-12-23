@@ -184,10 +184,10 @@ def plot(s, d: dict) -> None:
          ListedColormap([CLASS_COLORS[k] for k in CLASSES])),
     ]
     if "lam" in d:
-        lam = d["lam"] * 1e3                                                  # 1/s
+        lam = d["lam_halves"][:, 1] * 1e3              # 1/s, the half the classes read
         top = max(1.0, float(lam.abs().max()))
         lam = torch.where(lam.abs() < stab.LAM_CHAOS * 1e3, 0.0, lam)   # within the threshold
-        panels.append((img(lam), f"λ_max (1/s), over {s.t_lyap:g} ms; white within "
+        panels.append((img(lam), f"λ_max (1/s), last {s.t_lyap / 2:g} ms; white within "
                        f"±{stab.LAM_CHAOS * 1e3:g}",
                        SymLogNorm(linthresh=1.0, vmin=-top, vmax=top), "RdBu_r"))
     if "cyc_ent" in d:

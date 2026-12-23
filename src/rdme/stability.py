@@ -1122,9 +1122,12 @@ H_TOL = 2e-3        # of the largest peak: heights this close repeat
 DRIFT = 0.9         # |mean sign| of successive peak changes above which the peaks drift: a
                     # transient. Tori and chaos beside the E-I Hopf-Hopf point stay below
                     # 0.46 (31 x 31 cells after 10 s, 2026-12-22)
-LAM_CHAOS = 1e-3    # 1/ms: chaotic where both halves of the exponent's average exceed it. The
-                    # cycles beside the E-I Hopf-Hopf point stay below in each half (up to
-                    # 0.97 /s), the weakest chaotic cell there is above (1.4, 2.4 /s; 2026-12-22)
+LAM_CHAOS = 5e-4    # 1/ms: chaotic where the second half of the exponent's average exceeds it.
+                    # The first half is biased up while the separation aligns with the most
+                    # unstable direction (+0.1..+1.25 /s on cycles). Over the second 10 s,
+                    # cycles read -0.31..+0.30 /s and tori cluster at -0.33..+0.25; chaos runs
+                    # from 0.58 up, the gap between nearly empty (10 of 909 aperiodic cells of
+                    # the E-I wedge map in 0.3..0.5; dt = 0.1, 2026-12-23)
 
 
 def peak_period(h: torch.Tensor) -> int:
@@ -1145,11 +1148,11 @@ def attractor_class(classes: Sequence[str], stable: torch.Tensor, amp_ratio: tor
     `stable` and `amp_ratio` (as for resolve_settling), the r_E peak heights `peaks` per cell
     and the halves of the largest Lyapunov exponent `lam_halves` (B, 2) in 1/ms:
 
-      chaotic  both halves of lambda above LAM_CHAOS.
+      chaotic  the second half of lambda above LAM_CHAOS.
       async    settled, or a transient ringing onto a stable fixed point (resolve_settling).
       cycle    the peaks repeat with a period of at most K_MAX peaks (peak_period); "k"
                holds it.
-      torus    they do not, nor drift, and lambda is not above LAM_CHAOS.
+      torus    they do not, nor drift, and that half is not above LAM_CHAOS.
 
     Without lambda the last cannot be told from chaos: "aperiodic" instead. Without peaks a
     cell is classed as resolve_settling has it. Cells still in their transient -- the run's
@@ -1160,7 +1163,7 @@ def attractor_class(classes: Sequence[str], stable: torch.Tensor, amp_ratio: tor
     Returns dict(cls=list, k=(B,) int with 0 where not a cycle, transient=(B,) bool). """
     resolved = resolve_settling(classes, stable, amp_ratio)
     B = len(resolved)
-    chaotic = ((lam_halves > LAM_CHAOS).all(-1) if lam_halves is not None
+    chaotic = ((lam_halves[:, 1] > LAM_CHAOS) if lam_halves is not None
                else torch.zeros(B, dtype=torch.bool))
     out, k, transient = [], torch.zeros(B, dtype=torch.long), torch.zeros(B, dtype=torch.bool)
     for i, (raw, c) in enumerate(zip(classes, resolved)):
